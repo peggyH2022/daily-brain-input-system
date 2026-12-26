@@ -1,9 +1,12 @@
 # Google Apps Script / clasp 機密與本地設定（嚴禁上傳）
 .clasp.json
 .clasprc.json
+.claspignore
 
-# 個人開發協作規範（不上傳公開 Repo）
+# 個人開發協作規範與內部規劃文件（僅留本機，不上傳公開 Repo）
 AGENTS.md
+SPEC.md
+TODO.md
 
 # 環境變數、本地覆寫與金鑰憑證
 .env

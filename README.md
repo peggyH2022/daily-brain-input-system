@@ -48,6 +48,4 @@
 | [WebApp.gs](WebApp.gs) | 獨立互動網頁、隱藏分頁場次管理與生活疑問隨手記入口 |
 | [appsscript.json](appsscript.json) | 執行環境與 4 項最小 OAuth 權限清單 |
 | [SETUP_GUIDE.md](SETUP_GUIDE.md) | 零基礎新手架設教學 |
-| [SPEC.md](SPEC.md) | 完整系統規格書 |
-| [TODO.md](TODO.md) | 版本紀錄與未來規劃 |
 | [demo/index.html](demo/index.html) | 純假資料靜態互動展示頁（適合開啟 GitHub Pages 分享） |
