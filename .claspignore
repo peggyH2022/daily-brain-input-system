@@ -1,0 +1,6 @@
+# 預設排除所有檔案，僅推送 Apps Script 核心程式與資訊清單
+**/**
+!程式碼.gs
+!Literature.gs
+!WebApp.gs
+!appsscript.json

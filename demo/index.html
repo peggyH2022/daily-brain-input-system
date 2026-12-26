@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>每日腦力輸入系統｜互動預覽（Demo）</title>
+  <style>
+    :root {
+      --bg: #f4f6fb;
+      --surface: #ffffff;
+      --text: #1f2937;
+      --muted: #5f6368;
+      --border: #e2e8f0;
+      --primary: #2563eb;
+      --primary-soft: #eff6ff;
+      --purple: #6d28d9;
+      --purple-soft: #f5f3ff;
+      --green: #15803d;
+      --green-soft: #ecfdf5;
+      --amber: #b45309;
+      --amber-soft: #fffbeb;
+      --teal: #0f766e;
+      --teal-soft: #f0fdfa;
+      --radius: 16px;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .hero {
+      background: linear-gradient(135deg, #1e3a8a 0%, #4c1d95 58%, #0f766e 100%);
+      color: #ffffff;
+      padding: 36px 20px 28px;
+      text-align: center;
+    }
+    .hero-inner { max-width: 820px; margin: 0 auto; }
+    .demo-pill {
+      display: inline-block;
+      background: rgba(255, 255, 255, 0.16);
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      letter-spacing: 0.6px;
+      margin-bottom: 10px;
+    }
+    .hero h1 { margin: 0 0 8px; font-size: 28px; line-height: 1.3; }
+    .hero p { margin: 0 auto; max-width: 620px; font-size: 15px; opacity: 0.92; }
+
+    .tier-bar {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 18px;
+    }
+    .tier-btn {
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      background: rgba(255, 255, 255, 0.12);
+      color: #ffffff;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+    .tier-btn.active {
+      background: #ffffff;
+      color: #312e81;
+      border-color: #ffffff;
+    }
+    .tier-note {
+      margin-top: 10px;
+      font-size: 13px;
+      color: #e0e7ff;
+    }
+
+    .wrap {
+      max-width: 820px;
+      margin: -14px auto 48px;
+      padding: 0 16px;
+    }
+
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      background: var(--surface);
+      padding: 8px;
+      border-radius: 14px;
+      box-shadow: 0 6px 20px rgba(15, 23, 42, 0.08);
+      margin-bottom: 20px;
+    }
+    .tab-btn {
+      border: none;
+      background: transparent;
+      padding: 11px 8px;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--muted);
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+    .tab-btn.active {
+      background: var(--primary-soft);
+      color: var(--primary);
+    }
+
+    .panel { display: none; }
+    .panel.active { display: block; }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 22px;
+      margin-bottom: 18px;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+    }
+
+    .badge {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 999px;
+      margin-right: 6px;
+    }
+    .badge-purple { background: var(--purple-soft); color: var(--purple); }
+    .badge-blue { background: var(--primary-soft); color: var(--primary); }
+    .badge-green { background: var(--green-soft); color: var(--green); }
+    .badge-amber { background: var(--amber-soft); color: var(--amber); }
+    .badge-teal { background: var(--teal-soft); color: var(--teal); }
+
+    .achievement {
+      border: 2px solid #c4b5fd;
+      background: linear-gradient(180deg, #faf5ff 0%, #ffffff 100%);
+      text-align: center;
+    }
+    .emblem { font-size: 44px; line-height: 1.2; margin-bottom: 6px; }
+    .ach-title { font-size: 20px; font-weight: 800; color: #4c1d95; margin: 6px 0 12px; }
+
+    .concept-flow {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      align-items: center;
+      gap: 6px;
+      margin: 14px 0 18px;
+    }
+    .concept-pill {
+      background: #ede9fe;
+      color: #4c1d95;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .concept-pill.final {
+      background: #6d28d9;
+      color: #ffffff;
+    }
+    .arrow { color: #8b5cf6; font-weight: 800; }
+
+    .diagram-box {
+      background: #ffffff;
+      border: 1px solid #e9d5ff;
+      border-radius: 12px;
+      padding: 16px;
+      margin-top: 10px;
+    }
+    .svg-diagram { width: 100%; max-width: 560px; height: auto; display: block; margin: 0 auto; }
+
+    .section-title {
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--primary);
+      margin: 0 0 12px;
+    }
+    .question-text {
+      font-size: 17px;
+      font-weight: 700;
+      margin-bottom: 14px;
+    }
+    .opt-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 13px 14px;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 12px;
+      margin-bottom: 10px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .opt-item:hover { border-color: var(--primary); background: #f8fbff; }
+    .opt-item input { width: 20px; height: 20px; margin-top: 2px; flex-shrink: 0; }
+    .opt-teaser { display: block; font-size: 13px; color: var(--muted); margin-top: 3px; }
+
+    .btn-primary {
+      width: 100%;
+      padding: 14px;
+      border: none;
+      border-radius: 12px;
+      background: var(--primary);
+      color: #ffffff;
+      font-size: 16px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-primary:hover { filter: brightness(1.05); }
+    .btn-green { background: var(--green); }
+
+    .feedback {
+      display: none;
+      margin-top: 14px;
+      padding: 14px 16px;
+      border-radius: 12px;
+      font-size: 14px;
+      line-height: 1.65;
+    }
+    .feedback.ok { background: var(--green-soft); color: #14532d; border: 1px solid #86efac; }
+    .feedback.warn { background: var(--amber-soft); color: #78350f; border: 1px solid #fcd34d; }
+
+    .step-block {
+      padding: 12px 14px;
+      border-radius: 10px;
+      margin-bottom: 10px;
+      font-size: 14px;
+    }
+    .step-era { background: #f8fafc; }
+    .step-problem { background: #fef2f2; border-left: 3px solid #dc2626; }
+    .step-approach { background: #eff6ff; border-left: 3px solid #2563eb; }
+    .step-outcome { background: #f0fdf4; border-left: 3px solid #16a34a; }
+    .step-next { background: #fffbeb; border: 1px solid #fbbf24; }
+
+    .input-row { display: flex; gap: 8px; margin-top: 10px; }
+    .text-input {
+      flex: 1;
+      padding: 11px 13px;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 10px;
+      font-size: 15px;
+      font-family: inherit;
+    }
+    .queue-list {
+      margin: 10px 0 0;
+      padding-left: 20px;
+      font-size: 14px;
+      color: #334155;
+    }
+
+    footer {
+      text-align: center;
+      color: var(--muted);
+      font-size: 13px;
+      margin-top: 24px;
+    }
+
+    @media (max-width: 640px) {
+      .hero h1 { font-size: 22px; }
+      .tabs { grid-template-columns: repeat(2, 1fr); }
+      .card { padding: 16px; }
+      .input-row { flex-direction: column; }
+    }
+  </style>
+</head>
+<body>
+
+  <header class="hero">
+    <div class="hero-inner">
+      <div class="demo-pill">STATIC INTERACTIVE DEMO · 全假資料靜態預覽</div>
+      <h1>🧠 每日腦力輸入系統</h1>
+      <p>每天凌晨自動寄出跨領域深度卡片，點擊專屬互動網頁即時作答、解鎖知識演化樹成就卡，支援免費／付費雙模式一鍵切換。</p>
+      <div class="tier-bar" role="group" aria-label="模擬模式切換">
+        <button type="button" class="tier-btn active" onclick="selectTier('FREE', this)">FREE 純免費模式</button>
+        <button type="button" class="tier-btn" onclick="selectTier('AUTO', this)">AUTO 自動降級模式</button>
+        <button type="button" class="tier-btn" onclick="selectTier('PRO', this)">PRO 付費聯網模式</button>
+      </div>
+      <div id="tierNote" class="tier-note">目前模擬：FREE 模式（動態輪巡免費 Flash 模型、純 JSON 輸出、零費用運作）</div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <nav class="tabs" aria-label="模組切換">
+      <button type="button" class="tab-btn active" onclick="switchTab('knowledge', this)">🌳 知識演化樹</button>
+      <button type="button" class="tab-btn" onclick="switchTab('life', this)">💡 生活原理答疑</button>
+      <button type="button" class="tab-btn" onclick="switchTab('policy', this)">🏛️ 政策演進脈絡</button>
+      <button type="button" class="tab-btn" onclick="switchTab('literature', this)">📖 文學隨堂考</button>
+    </nav>
+
+    <!-- 模組一：知識演化樹成就卡＋作答互動 -->
+    <section id="panel-knowledge" class="panel active">
+      <div class="card achievement">
+        <div class="emblem">🌀</div>
+        <span class="badge badge-purple">EVOLUTION ACHIEVEMENT UNLOCKED</span>
+        <div class="ach-title">恭喜解鎖《脆弱系統的臨界崩塌》演化樹！</div>
+        <div class="concept-flow">
+          <span class="concept-pill">耗散結構</span>
+          <span class="arrow">→</span>
+          <span class="concept-pill">生態 1/10 法則</span>
+          <span class="arrow">→</span>
+          <span class="concept-pill">島嶼生物地理</span>
+          <span class="arrow">→</span>
+          <span class="concept-pill">棲地破碎化</span>
+          <span class="arrow">→</span>
+          <span class="concept-pill final">滅絕螺旋</span>
+        </div>
+        <div class="diagram-box">
+          <div style="font-size:12px;font-weight:700;color:#6d28d9;margin-bottom:10px;">核心概念機制循環代表圖（內建破圖防呆與純文字備援）</div>
+          <svg class="svg-diagram" viewBox="0 0 560 150" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="滅絕螺旋循環圖">
+            <defs>
+              <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#7c3aed" />
+              </marker>
+            </defs>
+            <rect x="16" y="22" width="136" height="44" rx="22" fill="#f3e8ff" stroke="#8b5cf6" stroke-width="2"/>
+            <text x="84" y="49" text-anchor="middle" font-size="14" font-weight="700" fill="#4c1d95">族群規模縮小</text>
+
+            <rect x="212" y="22" width="136" height="44" rx="22" fill="#f3e8ff" stroke="#8b5cf6" stroke-width="2"/>
+            <text x="280" y="49" text-anchor="middle" font-size="14" font-weight="700" fill="#4c1d95">近親交配增加</text>
+
+            <rect x="408" y="22" width="136" height="44" rx="22" fill="#ede9fe" stroke="#6d28d9" stroke-width="2"/>
+            <text x="476" y="49" text-anchor="middle" font-size="14" font-weight="700" fill="#4c1d95">基因多樣性下降</text>
+
+            <rect x="212" y="96" width="136" height="44" rx="22" fill="#6d28d9" stroke="#4c1d95" stroke-width="2"/>
+            <text x="280" y="123" text-anchor="middle" font-size="14" font-weight="700" fill="#ffffff">適應與繁殖力驟降</text>
+
+            <line x1="152" y1="44" x2="208" y2="44" stroke="#7c3aed" stroke-width="2" marker-end="url(#arr)"/>
+            <line x1="348" y1="44" x2="404" y2="44" stroke="#7c3aed" stroke-width="2" marker-end="url(#arr)"/>
+            <path d="M 476 66 L 476 118 L 352 118" fill="none" stroke="#7c3aed" stroke-width="2" marker-end="url(#arr)"/>
+            <path d="M 212 118 L 84 118 L 84 70" fill="none" stroke="#7c3aed" stroke-width="2" marker-end="url(#arr)"/>
+          </svg>
+          <div style="margin-top:10px;font-size:12px;color:#5f6368;">純文字脈絡備援：耗散結構 → 生態 1/10 法則 → 島嶼生物地理 → 棲地破碎化 → 滅絕螺旋</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-title">📝 試玩互動頁：複習小測驗（回顧：島嶼生物地理平衡）</div>
+        <div class="question-text">當原本連成一片的森林因開發被切成數塊互不相連的小區塊時，為何即使總面積只少三成，物種消失速度卻遠比預期快？</div>
+        <label class="opt-item">
+          <input type="radio" name="demoQuiz" value="A">
+          <span>A. 樹木在切割後立刻失去光合作用能力</span>
+        </label>
+        <label class="opt-item">
+          <input type="radio" name="demoQuiz" value="B">
+          <span>B. 邊緣效應擴大加上族群被隔離，小族群更容易落入基因多樣性下降的滅絕螺旋</span>
+        </label>
+        <label class="opt-item">
+          <input type="radio" name="demoQuiz" value="C">
+          <span>C. 所有野生動物只願意待在森林最外側活動</span>
+        </label>
+        <label class="opt-item">
+          <input type="radio" name="demoQuiz" value="D">
+          <span>D. 沒印象，直接幫我複習</span>
+        </label>
+
+        <div class="section-title" style="margin-top:18px;">🧭 本主線已收束・選 1 個明天的新起點（3 溯源 ＋ 1 隨機盲盒）</div>
+        <label class="opt-item">
+          <input type="radio" name="demoBranch" value="1" checked>
+          <span><strong>選項 1｜[行為心理學] 為何人們寧願忍受已知爛方案，也不敢換新選擇？</strong><small class="opt-teaser">明天將從最初的「現狀偏誤與損失規避經典實驗」源頭講起</small></span>
+        </label>
+        <label class="opt-item">
+          <input type="radio" name="demoBranch" value="2">
+          <span><strong>選項 2｜[統計與機率] 為何醫院報告說「檢出陽性」，實際得病機率卻可能不到一半？</strong><small class="opt-teaser">回溯貝氏定理與基礎率忽略的經典發現</small></span>
+        </label>
+        <label class="opt-item" style="border-color:#f59e0b;background:#fffbeb;">
+          <input type="radio" name="demoBranch" value="4">
+          <span><strong>選項 4｜🎲 隨機探索（靈感／冷門盲盒）</strong><small class="opt-teaser">自動從你累積的靈感庫歸納同源疑問，或挑最冷門領域開啟新樹！</small></span>
+        </label>
+
+        <button type="button" class="btn-primary" onclick="submitDemoQuiz()">送出模擬作答並看即時解析</button>
+        <div id="demoQuizFeedback" class="feedback"></div>
+      </div>
+    </section>
+
+    <!-- 模組二：生活原理與隨手答疑池 -->
+    <section id="panel-life" class="panel">
+      <div class="card">
+        <span class="badge badge-amber">每日常識</span>
+        <span style="font-size:13px;color:#5f6368;">家電物理</span>
+        <h2 style="margin:8px 0 10px;font-size:19px;">為何除濕機貼牆放不只效率變差，還容易過熱？</h2>
+        <p style="margin:0 0 10px;font-size:15px;">除濕機靠風扇把潮濕空氣吸入機身，流經冰冷的蒸發器凝結成水，再把乾燥空氣排出。進風口若緊貼牆面或窗簾，氣流阻力劇增，熱交換變差、壓縮機負載上升，除濕量掉一半又更耗電。</p>
+        <div class="step-block step-approach"><strong>具體該怎麼做：</strong>進風與出風口至少與牆面保持 20～30 公分距離，擺在房間中央或空氣對流處，並先關好門窗再開啟。</div>
+        <div class="step-block step-outcome" style="margin-bottom:0;"><strong>判斷口訣：</strong>前後留空三十公分，關窗放中間最省電。</div>
+      </div>
+
+      <div class="card" style="border:1.5px solid #86efac;">
+        <div class="section-title" style="color:#15803d;">💡 試玩：生活疑問隨手記（同原理問題自動整併）</div>
+        <p style="margin:0 0 10px;font-size:14px;color:#5f6368;">在正式版中，你可以把 <code>?token=...&mode=life_qa</code> 加入手機桌面捷徑，想到問題隨時丟進池子裡：</p>
+        <div class="input-row">
+          <input id="demoQaInput" class="text-input" type="text" placeholder="試著輸入一個生活疑問，例如：熱水跟冷水哪個結冰快？">
+          <button type="button" class="btn-primary btn-green" style="width:auto;padding:11px 20px;" onclick="addDemoQa()">加入疑問池</button>
+        </div>
+        <div style="margin-top:14px;font-size:14px;">
+          <strong>目前排隊中（<span id="demoQaCount">3</span> 題）：</strong>
+          <ul id="demoQaList" class="queue-list">
+            <li>不鏽鋼鍋怎麼預熱才不會沾鍋？（萊頓弗羅斯特效應）</li>
+            <li>冰箱塞太滿為什麼反而比較不冰又耗電？</li>
+            <li>衣服沾到醬油要先用冷水還是熱水沖？</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- 模組三：政策演進脈絡 -->
+    <section id="panel-policy" class="panel">
+      <div class="card">
+        <span class="badge badge-teal">第 2 期／共 3 期</span>
+        <span style="font-size:13px;color:#5f6368;">交通與都市規劃（示範假資料）</span>
+        <h2 style="margin:8px 0 14px;font-size:19px;">當拓寬道路反而更塞車：都市擁擠費制度如何誕生？</h2>
+        <div class="step-block step-era"><strong>① 年代背景：</strong>1970 年代起，多座高密度大城市透過不斷新建高架與拓寬幹道試圖紓解尖峰塞車，但車流數年內又再度飽和。</div>
+        <div class="step-block step-problem"><strong>② 說明問題：</strong>經濟學稱為「誘發需求」——路變寬降低行車時間成本，反而吸引原本搭大眾運輸的人改開車上路。</div>
+        <div class="step-block step-approach"><strong>③ 採用方式：</strong>新加坡與倫敦先後於市中心劃定收費區，於尖峰時段依車流量動態收取道路使用費，並把收入專款投入公車與地鐵加密。</div>
+        <div class="step-block step-outcome"><strong>④ 解決情況／未解情況：</strong>市中心車流顯著下降、公車準點率提高；但外圍轉乘停車場不足，且低所得通勤族對固定費率感受負擔較重。</div>
+        <div class="step-block step-next" style="margin-bottom:0;">
+          <strong>⑤ 衍生的新問題：</strong>車流轉往收費區外圍邊界形成「環狀塞車帶」，引發公平性爭論。<br>
+          <strong>→ 新的解法提案（第 3 期將接續）：</strong>依里程與時段精細計費，並搭配低收入減免與外圍接駁專車。
+        </div>
+      </div>
+    </section>
+
+    <!-- 模組四：文學隨堂考 -->
+    <section id="panel-literature" class="panel">
+      <div class="card">
+        <span class="badge badge-purple">題型 D｜當代現象連結（僅考已讀書單）</span>
+        <h2 style="margin:10px 0 12px;font-size:18px;">當現代演算法透過極致個人化的娛樂與即時滿足，讓人們在不知不覺中放棄思考與質疑，這最呼應你讀過的哪部經典警訊？</h2>
+        <label class="opt-item">
+          <input type="radio" name="demoLit" value="A">
+          <span>A. 《美麗新世界》（赫胥黎）— 以感官愉悅與制約讓人主動愛上服從</span>
+        </label>
+        <label class="opt-item">
+          <input type="radio" name="demoLit" value="B">
+          <span>B. 《老人與海》（海明威）— 描寫人類面對自然極限時的孤獨尊嚴</span>
+        </label>
+        <label class="opt-item">
+          <input type="radio" name="demoLit" value="C">
+          <span>C. 《傲慢與偏見》（珍・奧斯汀）— 剖析階級婚姻與社會禮教的偏見</span>
+        </label>
+        <button type="button" class="btn-primary" style="background:#5b21b6;" onclick="submitDemoLit()">查看隨堂考解析</button>
+        <div id="demoLitFeedback" class="feedback"></div>
+      </div>
+    </section>
+
+    <footer>
+      此頁面為純靜態互動展示（使用示範假資料，無後端連線與個人資訊）。<br>
+      想打造自己專屬的版本？請見專案內的 <strong>SETUP_GUIDE.md</strong>（支援 FREE 模式免費上線）。
+    </footer>
+  </main>
+
+  <script>
+    var TIER_DESCS = {
+      FREE: '目前模擬：FREE 模式（動態輪巡免費 Flash 模型、純 JSON 輸出、零費用運作）',
+      AUTO: '目前模擬：AUTO 模式（優先使用 Pro 模型與可選聯網查證；遇額度不足或限制時自動無縫退回 FREE）',
+      PRO: '目前模擬：PRO 模式（優先 Pro 模型＋生活／政策聯網查證，若遇參數衝突自動切換兩段式查證）'
+    };
+
+    function selectTier(mode, btn) {
+      var btns = document.getElementsByClassName('tier-btn');
+      for (var i = 0; i < btns.length; i++) {
+        btns[i].className = 'tier-btn';
+      }
+      btn.className = 'tier-btn active';
+      document.getElementById('tierNote').textContent = TIER_DESCS[mode] || '';
+    }
+
+    function switchTab(name, btn) {
+      var tabs = document.getElementsByClassName('tab-btn');
+      for (var i = 0; i < tabs.length; i++) {
+        tabs[i].className = 'tab-btn';
+      }
+      btn.className = 'tab-btn active';
+
+      var panels = document.getElementsByClassName('panel');
+      for (var j = 0; j < panels.length; j++) {
+        panels[j].className = 'panel';
+      }
+      var target = document.getElementById('panel-' + name);
+      if (target) target.className = 'panel active';
+    }
+
+    function getRadioValue(name) {
+      var list = document.getElementsByName(name);
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].checked) return list[i].value;
+      }
+      return '';
+    }
+
+    function submitDemoQuiz() {
+      var ans = getRadioValue('demoQuiz');
+      var branch = getRadioValue('demoBranch');
+      var box = document.getElementById('demoQuizFeedback');
+      if (!ans) {
+        box.className = 'feedback warn';
+        box.style.display = 'block';
+        box.textContent = '請先點選一個測驗選項再送出體驗喔！';
+        return;
+      }
+      var branchText = (branch === '4') ? '選項 4（隨機靈感盲盒）' : ('選項 ' + branch);
+      if (ans === 'B') {
+        box.className = 'feedback ok';
+        box.textContent = '✅ 答對了（你選 B）！棲地破碎化會讓孤立小族群同時面臨邊緣干擾與基因多樣性流失，加速進入滅絕螺旋。系統已記錄你明天選擇：' + branchText + '！';
+      } else {
+        box.className = 'feedback warn';
+        box.textContent = '💡 你選了 ' + ans + '，正確答案是 B。棲地被切割後，小族群彼此隔離、近親繁殖比例上升，更容易引發滅絕螺旋。系統會把這個概念標記為弱項，幾天後換新情境幫你複習！（明天起點已紀錄：' + branchText + '）';
+      }
+      box.style.display = 'block';
+    }
+
+    function addDemoQa() {
+      var input = document.getElementById('demoQaInput');
+      var val = String(input.value || '').trim();
+      if (!val) return;
+      var ul = document.getElementById('demoQaList');
+      var li = document.createElement('li');
+      li.textContent = val + '（已排隊，下次寄信自動整併解答）';
+      ul.appendChild(li);
+      var cntEl = document.getElementById('demoQaCount');
+      cntEl.textContent = String(ul.getElementsByTagName('li').length);
+      input.value = '';
+    }
+
+    function submitDemoLit() {
+      var ans = getRadioValue('demoLit');
+      var box = document.getElementById('demoLitFeedback');
+      if (!ans) {
+        box.className = 'feedback warn';
+        box.style.display = 'block';
+        box.textContent = '請先選擇一個選項再查看解析！';
+        return;
+      }
+      if (ans === 'A') {
+        box.className = 'feedback ok';
+        box.textContent = '✅ 答對了！《美麗新世界》描寫的正是透過無止盡的感官娛樂與心理制約消除質疑能力，系統已將本書熟練度標記為「已掌握」。';
+      } else {
+        box.className = 'feedback warn';
+        box.textContent = '💡 你選了 ' + ans + '，正確答案是 A《美麗新世界》。赫胥黎警示的不是暴力壓迫，而是讓人沉浸在無痛娛樂中自願交出思考權；系統下次會換不同題型再帶你複習一次。';
+      }
+      box.style.display = 'block';
+    }
+  </script>
+</body>
+</html>

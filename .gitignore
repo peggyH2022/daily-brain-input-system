@@ -1,0 +1,37 @@
+# Google Apps Script / clasp 機密與本地設定（嚴禁上傳）
+.clasp.json
+.clasprc.json
+
+# 個人開發協作規範（不上傳公開 Repo）
+AGENTS.md
+
+# 環境變數、本地覆寫與金鑰憑證
+.env
+.env.*
+*.local.*
+*.pem
+*.key
+*secret*
+*credential*
+*token*
+
+# 個人匯出資料（JSON 歸檔與 NotebookLM 摘要）
+daily-brain-archive-*.json
+*archive*.json
+daily-brain-notebooklm-*.md
+local-test-*
+scratch/
+
+# 暫存與備份檔
+*.bak
+*.tmp
+*~
+backup/
+
+# 作業系統與編輯器暫存檔
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.log
