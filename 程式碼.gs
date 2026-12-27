@@ -259,7 +259,10 @@ function setTierMode_(targetMode) {
   }
 
   try {
-    CacheService.getScriptCache().remove('GEMINI_MODELS_CACHE_V1');
+    const cache = CacheService.getScriptCache();
+    cache.remove('GEMINI_MODELS_CACHE_V1');
+    cache.remove('GEMINI_MODELS_CACHE_V1_FREE');
+    cache.remove('GEMINI_MODELS_CACHE_V1_PAID');
   } catch (e) {
     // 忽略快取清理異常
   }
@@ -335,6 +338,21 @@ function testPolicyDigest() {
   runPolicyDigest_(true);
 }
 
+function isPlaceholderApiKey_(val) {
+  const s = String(val || '').trim();
+  if (!s) return true;
+  return (
+    s.indexOf('請在這裡貼上') !== -1 ||
+    s.indexOf('已改存') !== -1 ||
+    s.indexOf('建議改存') !== -1
+  );
+}
+
+function parseBoolFlag_(val) {
+  if (val === true) return true;
+  return String(val || '').trim().toLowerCase() === 'true';
+}
+
 function loadBaseConfig_(ss) {
   const configSheet = ss.getSheetByName('設定');
   if (!configSheet) {
@@ -351,13 +369,27 @@ function loadBaseConfig_(ss) {
   }
 
   const props = PropertiesService.getScriptProperties();
-  const secretKey = String(props.getProperty('GEMINI_API_KEY') || '').trim();
-  const sheetKey = String(config['Gemini API Key'] || '').trim();
-  const apiKey = secretKey || sheetKey;
+  // 優先讀取 GEMINI_API_KEY_FREE，並向後相容舊鍵 GEMINI_API_KEY（實務上刪除舊鍵亦可獨立運作）
+  const freePropKey = String(props.getProperty('GEMINI_API_KEY_FREE') || '').trim();
+  const legacyPropKey = String(props.getProperty('GEMINI_API_KEY') || '').trim();
+  const rawSheetKey = String(config['Gemini API Key'] || '').trim();
+  const sheetKey = isPlaceholderApiKey_(rawSheetKey) ? '' : rawSheetKey;
+  const freeApiKey = freePropKey || legacyPropKey || sheetKey;
 
-  if (!apiKey || apiKey.indexOf('請在這裡貼上') !== -1 || apiKey.indexOf('已改存') !== -1 || apiKey.indexOf('建議改存') !== -1) {
-    throw new Error('找不到有效的 Gemini API Key，請於「專案設定 → 指令碼屬性」新增 GEMINI_API_KEY');
+  if (isPlaceholderApiKey_(freeApiKey)) {
+    throw new Error('找不到有效的免費 Gemini API Key，請於「專案設定 → 指令碼屬性」新增 GEMINI_API_KEY_FREE');
   }
+
+  const rawPaidKey = String(props.getProperty('GEMINI_API_KEY_PAID') || '').trim();
+  const paidApiKey = isPlaceholderApiKey_(rawPaidKey) ? '' : rawPaidKey;
+
+  const propFallback = props.getProperty('USE_PAID_FALLBACK');
+  const sheetFallback = config['啟用付費備援 (USE_PAID_FALLBACK)'] !== undefined
+    ? config['啟用付費備援 (USE_PAID_FALLBACK)']
+    : config['USE_PAID_FALLBACK'];
+  const usePaidFallback = (propFallback !== null && propFallback !== undefined && String(propFallback).trim() !== '')
+    ? parseBoolFlag_(propFallback)
+    : parseBoolFlag_(sheetFallback);
 
   const propTier = String(props.getProperty('TIER_MODE') || '').trim();
   const sheetTier = String(config['執行模式 (TIER_MODE)'] || config['TIER_MODE'] || '').trim();
@@ -365,7 +397,10 @@ function loadBaseConfig_(ss) {
   const emailVal = String(config['收件 Email'] || '').trim() || Session.getActiveUser().getEmail();
 
   return {
-    apiKey: apiKey,
+    apiKey: freeApiKey,
+    freeApiKey: freeApiKey,
+    paidApiKey: paidApiKey,
+    usePaidFallback: usePaidFallback,
     email: emailVal,
     preferredModel: String(config['AI 模型'] || 'auto').trim(),
     wordLimit: Number(config['每則字數上限']) || 220,
@@ -545,10 +580,12 @@ function runKnowledgeDigest_(isTest) {
     treeHistoryTitles
   );
 
-  const result = callGeminiWithAutoModel_(cfg.apiKey, cfg.preferredModel, prompt, {
+  const result = callGeminiWithAutoModel_(cfg.freeApiKey, cfg.preferredModel, prompt, {
     tierMode: cfg.tierMode,
     preferPro: true,
-    enableSearch: false
+    enableSearch: false,
+    paidApiKey: cfg.paidApiKey,
+    usePaidFallback: cfg.usePaidFallback
   });
   const digest = result.digest;
   const usedModel = result.usedModel;
@@ -1004,10 +1041,12 @@ function runLifeDigest_(isTest) {
     pickedIdx
   );
 
-  const result = callGeminiWithAutoModel_(cfg.apiKey, cfg.preferredModel, prompt, {
+  const result = callGeminiWithAutoModel_(cfg.freeApiKey, cfg.preferredModel, prompt, {
     tierMode: cfg.tierMode,
     preferPro: (pickedIdx !== -1),
-    enableSearch: true
+    enableSearch: true,
+    paidApiKey: cfg.paidApiKey,
+    usePaidFallback: cfg.usePaidFallback
   });
   const digest = result.digest;
   const usedModel = result.usedModel;
@@ -1314,10 +1353,12 @@ function runPolicyDigest_(isTest) {
     userThought
   );
 
-  const result = callGeminiWithAutoModel_(cfg.apiKey, cfg.preferredModel, prompt, {
+  const result = callGeminiWithAutoModel_(cfg.freeApiKey, cfg.preferredModel, prompt, {
     tierMode: cfg.tierMode,
     preferPro: false,
-    enableSearch: true
+    enableSearch: true,
+    paidApiKey: cfg.paidApiKey,
+    usePaidFallback: cfg.usePaidFallback
   });
   const digest = result.digest;
   const usedModel = result.usedModel;
@@ -2043,10 +2084,15 @@ function buildPolicyEmailHtml_(todayStr, digest, pickedPolicyTopic, seriesPlan, 
 
 
 // ==========================================
-// Gemini API 動態模型輪巡、快取與免費／付費雙模式切換
+// Gemini API 動態模型輪巡、快取與雙金鑰分流／備援
 // ==========================================
-function getAvailableGeminiModels_(apiKey) {
-  const cacheKey = 'GEMINI_MODELS_CACHE_V1';
+function sanitizeErrorText_(text) {
+  return String(text || '').replace(/([?&]key=)[^&\s"']+/gi, '$1[REDACTED]');
+}
+
+function getAvailableGeminiModels_(apiKey, keyTag) {
+  const tag = String(keyTag || 'FREE').toUpperCase();
+  const cacheKey = 'GEMINI_MODELS_CACHE_V1_' + tag;
   const cache = CacheService.getScriptCache();
   try {
     const cachedRaw = cache.get(cacheKey);
@@ -2121,7 +2167,7 @@ function getAvailableGeminiModels_(apiKey) {
 }
 
 function getAvailableFlashModels_(apiKey) {
-  return getAvailableGeminiModels_(apiKey).flash;
+  return getAvailableGeminiModels_(apiKey, 'FREE').flash;
 }
 
 function scoreModel_(name) {
@@ -2132,6 +2178,16 @@ function scoreModel_(name) {
   if (name.indexOf('preview') === -1 && name.indexOf('exp') === -1) score += 10;
   if (name.indexOf('-00') === -1 && name.indexOf('latest') === -1) score += 5;
   return score;
+}
+
+function isRateLimitOrUnavailableError_(message) {
+  const msg = String(message || '');
+  return (
+    msg.indexOf('(429)') !== -1 ||
+    msg.indexOf('(503)') !== -1 ||
+    msg.indexOf('RESOURCE_EXHAUSTED') !== -1 ||
+    msg.indexOf('UNAVAILABLE') !== -1
+  );
 }
 
 function isTransientGeminiError_(message) {
@@ -2187,7 +2243,7 @@ function extractJsonFromText_(rawText) {
   }
 }
 
-function callSingleGeminiRequest_(apiKey, modelName, prompt, useJsonMime, useGoogleSearch) {
+function callSingleGeminiRequest_(apiKey, modelName, prompt, useJsonMime, useGoogleSearch, maxRetries) {
   const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent?key=' + apiKey;
   const payload = {
     contents: [{ parts: [{ text: prompt }] }],
@@ -2201,9 +2257,12 @@ function callSingleGeminiRequest_(apiKey, modelName, prompt, useJsonMime, useGoo
   }
 
   const retryDelaysMs = [4000, 10000];
+  const retryLimit = (typeof maxRetries === 'number' && maxRetries >= 0)
+    ? Math.min(maxRetries, retryDelaysMs.length)
+    : retryDelaysMs.length;
   let lastErr = null;
 
-  for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+  for (let attempt = 0; attempt <= retryLimit; attempt++) {
     try {
       const response = UrlFetchApp.fetch(url, {
         method: 'post',
@@ -2214,7 +2273,7 @@ function callSingleGeminiRequest_(apiKey, modelName, prompt, useJsonMime, useGoo
       const code = response.getResponseCode();
       const text = response.getContentText();
       if (code !== 200) {
-        throw new Error('Gemini API 呼叫失敗 (' + code + ')：' + text);
+        throw new Error('Gemini API 呼叫失敗 (' + code + ')：' + sanitizeErrorText_(text));
       }
 
       const parsed = JSON.parse(text);
@@ -2233,8 +2292,8 @@ function callSingleGeminiRequest_(apiKey, modelName, prompt, useJsonMime, useGoo
       }
       return combinedText;
     } catch (err) {
-      lastErr = err;
-      const canRetry = (attempt < retryDelaysMs.length) && isTransientGeminiError_(err.message);
+      lastErr = new Error(sanitizeErrorText_(err.message));
+      const canRetry = (attempt < retryLimit) && isTransientGeminiError_(lastErr.message);
       if (!canRetry) {
         break;
       }
@@ -2244,7 +2303,7 @@ function callSingleGeminiRequest_(apiKey, modelName, prompt, useJsonMime, useGoo
   throw lastErr || new Error('Gemini 呼叫失敗');
 }
 
-function callGeminiWithGroundingFallback_(apiKey, modelName, prompt, helperFlashModel) {
+function callGeminiWithGroundingFallback_(apiKey, modelName, prompt, helperFlashModel, helperApiKey) {
   try {
     const rawDirect = callSingleGeminiRequest_(apiKey, modelName, prompt, true, true);
     return {
@@ -2262,12 +2321,13 @@ function callGeminiWithGroundingFallback_(apiKey, modelName, prompt, helperFlash
       + prompt;
     let researchNotes = '';
     let usedFlashHelper = false;
+    const firstStageKey = helperApiKey || apiKey;
     if (helperFlashModel && helperFlashModel !== modelName) {
       try {
-        researchNotes = callSingleGeminiRequest_(apiKey, helperFlashModel, researchPrompt, false, true);
+        researchNotes = callSingleGeminiRequest_(firstStageKey, helperFlashModel, researchPrompt, false, true);
         usedFlashHelper = true;
       } catch (helperErr) {
-        console.log('Flash 輔助聯網查證失敗，改由主模型執行第一段查證：' + helperErr.message);
+        console.log('Flash 輔助聯網查證失敗，改由主模型執行第一段查證：' + sanitizeErrorText_(helperErr.message));
       }
     }
     if (!researchNotes) {
@@ -2305,82 +2365,128 @@ function callGeminiWithAutoModel_(apiKey, preferredModel, prompt, options) {
   const tierMode = normalizeTierMode_(opts.tierMode || 'AUTO');
   const preferPro = (opts.preferPro === true);
   const enableSearch = (opts.enableSearch === true);
-  const available = getAvailableGeminiModels_(apiKey);
-  const flashList = buildTryModelList_(preferredModel, available.flash || [], 5, true);
-  const helperFlashModel = flashList.length > 0 ? flashList[0] : '';
-  let lastError = '';
-  let attemptedPaidFeature = false;
 
-  // 第一階段（分工用模・高價值任務）：僅於 PRO / AUTO 且 preferPro=true 時優先呼叫 Pro 模型
-  if ((tierMode === 'PRO' || tierMode === 'AUTO') && preferPro) {
-    attemptedPaidFeature = true;
-    const proList = buildTryModelList_(preferredModel, available.pro || [], 3, false);
-    for (let i = 0; i < proList.length; i++) {
-      const modelName = proList[i];
-      if (enableSearch) {
-        try {
-          return callGeminiWithGroundingFallback_(apiKey, modelName, prompt, helperFlashModel);
-        } catch (searchErr) {
-          lastError = modelName + ' (聯網): ' + searchErr.message;
-          console.log('Pro 聯網查證失敗，改採該 Pro 模型純 JSON 備援：' + lastError);
+  const freeApiKey = String(opts.freeApiKey || apiKey || '').trim();
+  const paidApiKey = String(opts.paidApiKey || '').trim();
+  const usePaidFallback = (opts.usePaidFallback === true);
+  const hasSeparatePaidKey = !!(paidApiKey && paidApiKey !== freeApiKey);
+
+  let lastError = '';
+  let paidRouteAttempted = false;
+
+  // ====================================================
+  // 規則 3：專案判定需要使用付費模型／聯網功能時，若已設定付費 Key 則優先嘗試
+  // 若無法使用（退訂／無抵用金／權限或異常），無縫退回下方規則 1（免費 Key 流程）
+  // ====================================================
+  const needsPaidCapability = (tierMode === 'PRO' || tierMode === 'AUTO') && (preferPro || enableSearch);
+  if (needsPaidCapability && paidApiKey) {
+    paidRouteAttempted = true;
+    const paidAvailable = getAvailableGeminiModels_(paidApiKey, 'PAID');
+    const paidFlashList = buildTryModelList_(preferredModel, paidAvailable.flash || [], 3, true);
+    const helperFlashModel = paidFlashList.length > 0 ? paidFlashList[0] : '';
+
+    if (preferPro) {
+      const paidProList = buildTryModelList_(preferredModel, paidAvailable.pro || [], 3, false);
+      for (let i = 0; i < paidProList.length; i++) {
+        const modelName = paidProList[i];
+        if (enableSearch) {
           try {
-            const rawJsonOnly = callSingleGeminiRequest_(apiKey, modelName, prompt, true, false);
+            const gRes = callGeminiWithGroundingFallback_(paidApiKey, modelName, prompt, helperFlashModel, paidApiKey);
+            return { digest: gRes.digest, usedModel: gRes.usedModel + ' [付費Key]' };
+          } catch (searchErr) {
+            lastError = modelName + ' (付費聯網): ' + sanitizeErrorText_(searchErr.message);
+            console.log('付費 Pro 聯網查證失敗，改採該 Pro 模型純 JSON 備援：' + lastError);
+            try {
+              const rawJsonOnly = callSingleGeminiRequest_(paidApiKey, modelName, prompt, true, false);
+              return {
+                digest: extractJsonFromText_(rawJsonOnly),
+                usedModel: modelName + ' (純JSON備援) [付費Key]'
+              };
+            } catch (proErr) {
+              lastError = modelName + ' (付費): ' + sanitizeErrorText_(proErr.message);
+            }
+          }
+        } else {
+          try {
+            const rawPro = callSingleGeminiRequest_(paidApiKey, modelName, prompt, true, false);
             return {
-              digest: extractJsonFromText_(rawJsonOnly),
-              usedModel: modelName + ' (純JSON備援)'
+              digest: extractJsonFromText_(rawPro),
+              usedModel: modelName + ' [付費Key]'
             };
           } catch (proErr) {
-            lastError = modelName + ': ' + proErr.message;
+            lastError = modelName + ' (付費): ' + sanitizeErrorText_(proErr.message);
           }
         }
-      } else {
+      }
+    } else if (enableSearch) {
+      for (let s = 0; s < paidFlashList.length; s++) {
+        const sModel = paidFlashList[s];
         try {
-          const rawPro = callSingleGeminiRequest_(apiKey, modelName, prompt, true, false);
-          return {
-            digest: extractJsonFromText_(rawPro),
-            usedModel: modelName
-          };
-        } catch (proErr) {
-          lastError = modelName + ': ' + proErr.message;
+          const sfRes = callGeminiWithGroundingFallback_(paidApiKey, sModel, prompt, helperFlashModel, paidApiKey);
+          return { digest: sfRes.digest, usedModel: sfRes.usedModel + ' [付費Key]' };
+        } catch (sfErr) {
+          lastError = sModel + ' (付費Flash聯網): ' + sanitizeErrorText_(sfErr.message);
         }
       }
     }
-    console.log(tierMode + ' 模式 Pro 路線未成功，準備降級至 FREE 規格 Flash 清單：' + lastError);
+    console.log('付費 Key 路線無法完成（' + lastError + '），自動退回免費 Key 動態輪巡流程。');
   }
 
-  // 第二階段（分工用模・Flash 聯網任務）：PRO / AUTO 下非 Pro 任務但需聯網查證（如政策演進、無答疑生活日）
-  if ((tierMode === 'PRO' || tierMode === 'AUTO') && !preferPro && enableSearch) {
-    attemptedPaidFeature = true;
-    const searchFlashLimit = Math.min(flashList.length, 3);
-    for (let s = 0; s < searchFlashLimit; s++) {
-      const sModel = flashList[s];
-      try {
-        return callGeminiWithGroundingFallback_(apiKey, sModel, prompt, helperFlashModel);
-      } catch (sfErr) {
-        lastError = sModel + ' (Flash聯網): ' + sfErr.message;
-      }
-    }
-    console.log(tierMode + ' 模式 Flash 聯網查證未成功，改採純 JSON Flash 備援：' + lastError);
-  }
+  // ====================================================
+  // 規則 1：優先使用免費 Key 動態輪巡可用模型（純 JSON，不開聯網）
+  // ====================================================
+  const freeAvailable = getAvailableGeminiModels_(freeApiKey, 'FREE');
+  const freeFlashList = buildTryModelList_(preferredModel, freeAvailable.flash || [], 5, true);
+  let sawRateLimitOr503 = false;
+  let freeLastError = '';
 
-  // 第三階段：FREE 模式、一般純 Flash 分工任務，或 AUTO／PRO 遇額度／權限異常時的無縫退回路徑
-  for (let j = 0; j < flashList.length; j++) {
-    const flashModel = flashList[j];
+  for (let j = 0; j < freeFlashList.length; j++) {
+    const flashModel = freeFlashList[j];
     try {
-      const rawFlash = callSingleGeminiRequest_(apiKey, flashModel, prompt, true, false);
-      const suffix = (tierMode === 'FREE' || !attemptedPaidFeature)
-        ? ''
-        : (' (' + tierMode + '降級FREE)');
+      const rawFlash = callSingleGeminiRequest_(freeApiKey, flashModel, prompt, true, false);
+      const suffix = paidRouteAttempted ? (' (' + tierMode + '退回免費Key)') : '';
       return {
         digest: extractJsonFromText_(rawFlash),
         usedModel: flashModel + suffix
       };
     } catch (flashErr) {
-      lastError = flashModel + ': ' + flashErr.message;
+      freeLastError = flashModel + ': ' + sanitizeErrorText_(flashErr.message);
+      if (isRateLimitOrUnavailableError_(flashErr.message)) {
+        sawRateLimitOr503 = true;
+      }
     }
   }
 
-  throw new Error('所有候選模型皆呼叫失敗（模式：' + tierMode + '）。最後錯誤：' + lastError);
+  lastError = freeLastError || lastError;
+
+  // 僅於遇到 HTTP 429 或 503，且 USE_PAID_FALLBACK=true、已設定不同把付費 Key、
+  // 且前面未在規則 3 已用付費 Key 失敗時，才改用付費 Key 最多重試 1 次（動態挑可用模型）
+  if (sawRateLimitOr503 && usePaidFallback && hasSeparatePaidKey && !paidRouteAttempted) {
+    console.log('免費 Key 遇到 429/503 且已開啟 USE_PAID_FALLBACK，改用付費 Key 進行單次備援重試。');
+    const paidFallbackAvail = getAvailableGeminiModels_(paidApiKey, 'PAID');
+    const paidFallbackCandidates = buildTryModelList_(preferredModel, paidFallbackAvail.flash || [], 3, true);
+    const paidFallbackModel = paidFallbackCandidates.length > 0
+      ? paidFallbackCandidates[0]
+      : ((paidFallbackAvail.pro && paidFallbackAvail.pro.length > 0) ? paidFallbackAvail.pro[0] : 'gemini-flash-latest');
+    try {
+      const rawPaidRetry = callSingleGeminiRequest_(paidApiKey, paidFallbackModel, prompt, true, false, 0);
+      return {
+        digest: extractJsonFromText_(rawPaidRetry),
+        usedModel: paidFallbackModel + ' (429/503付費Key備援)'
+      };
+    } catch (paidRetryErr) {
+      throw new Error('免費 Key 遇 429/503 後以付費 Key 單次備援重試仍失敗（模型：'
+        + paidFallbackModel + '）：' + sanitizeErrorText_(paidRetryErr.message));
+    }
+  }
+
+  // ====================================================
+  // 規則 2：未設定付費 Key 或未啟用付費備援時，優雅回傳清楚錯誤訊息
+  // ====================================================
+  const fallbackHint = !paidApiKey
+    ? '（未設定付費金鑰 GEMINI_API_KEY_PAID，維持純免費獨立運作）'
+    : (!usePaidFallback ? '（USE_PAID_FALLBACK 未開啟）' : '');
+  throw new Error('免費金鑰所有候選模型皆呼叫失敗（模式：' + tierMode + '）' + fallbackHint + '。最後錯誤：' + lastError);
 }
 
 

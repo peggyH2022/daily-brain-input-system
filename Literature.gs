@@ -51,12 +51,14 @@ function runLiteratureDigest_(isTest, forceRun) {
 
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var cfg = (typeof loadBaseConfig_ === 'function') ? loadBaseConfig_(ss) : null;
-  var apiKey = cfg ? cfg.apiKey : lit_getApiKey_(ss);
-  if (!apiKey) {
-    throw new Error('找不到 GEMINI_API_KEY，請於指令碼屬性設定');
+  var freeApiKey = cfg ? (cfg.freeApiKey || cfg.apiKey) : lit_getApiKey_(ss);
+  if (!freeApiKey) {
+    throw new Error('找不到有效的免費 Gemini API Key，請於指令碼屬性設定 GEMINI_API_KEY_FREE');
   }
   var preferredModel = (cfg && cfg.preferredModel) ? cfg.preferredModel : 'auto';
   var tierMode = (cfg && cfg.tierMode) ? cfg.tierMode : 'AUTO';
+  var paidApiKey = (cfg && cfg.paidApiKey) ? cfg.paidApiKey : '';
+  var usePaidFallback = !!(cfg && cfg.usePaidFallback === true);
   var recipient = (cfg && cfg.email) ? cfg.email : Session.getActiveUser().getEmail();
 
   var poolSheet = lit_getOrCreatePoolSheet_(ss);
@@ -80,10 +82,12 @@ function runLiteratureDigest_(isTest, forceRun) {
   }
 
   var prompt = lit_buildMainPrompt_(selectedCategory, readTitles, lastMainReply);
-  var result = callGeminiWithAutoModel_(apiKey, preferredModel, prompt, {
+  var result = callGeminiWithAutoModel_(freeApiKey, preferredModel, prompt, {
     tierMode: tierMode,
     preferPro: false,
-    enableSearch: false
+    enableSearch: false,
+    paidApiKey: paidApiKey,
+    usePaidFallback: usePaidFallback
   });
   var data = result ? result.digest : null;
 
@@ -132,12 +136,14 @@ function runLiteratureQuizDigest_(isTest) {
 
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var cfg = (typeof loadBaseConfig_ === 'function') ? loadBaseConfig_(ss) : null;
-  var apiKey = cfg ? cfg.apiKey : lit_getApiKey_(ss);
-  if (!apiKey) {
-    throw new Error('找不到 GEMINI_API_KEY，請於指令碼屬性設定');
+  var freeApiKey = cfg ? (cfg.freeApiKey || cfg.apiKey) : lit_getApiKey_(ss);
+  if (!freeApiKey) {
+    throw new Error('找不到有效的免費 Gemini API Key，請於指令碼屬性設定 GEMINI_API_KEY_FREE');
   }
   var preferredModel = (cfg && cfg.preferredModel) ? cfg.preferredModel : 'auto';
   var tierMode = (cfg && cfg.tierMode) ? cfg.tierMode : 'AUTO';
+  var paidApiKey = (cfg && cfg.paidApiKey) ? cfg.paidApiKey : '';
+  var usePaidFallback = !!(cfg && cfg.usePaidFallback === true);
   var recipient = (cfg && cfg.email) ? cfg.email : Session.getActiveUser().getEmail();
 
   var logSheet = lit_getOrCreateLogSheet_(ss);
@@ -163,10 +169,12 @@ function runLiteratureQuizDigest_(isTest) {
   var questionTypeObj = lit_pickQuestionType_(todayDay, targetBook);
 
   var prompt = lit_buildQuizPrompt_(targetBook, questionTypeObj, loggedBooks);
-  var result = callGeminiWithAutoModel_(apiKey, preferredModel, prompt, {
+  var result = callGeminiWithAutoModel_(freeApiKey, preferredModel, prompt, {
     tierMode: tierMode,
     preferPro: true,
-    enableSearch: false
+    enableSearch: false,
+    paidApiKey: paidApiKey,
+    usePaidFallback: usePaidFallback
   });
   var quizData = result ? result.digest : null;
 
@@ -760,12 +768,16 @@ function lit_buildQuizEmailHtml_(quizData, questionTypeObj, interactionUrl) {
 
 function lit_getApiKey_(ss) {
   var props = PropertiesService.getScriptProperties();
-  var key = props.getProperty('GEMINI_API_KEY');
-  if (key) return String(key).trim();
+  var freeKey = String(props.getProperty('GEMINI_API_KEY_FREE') || '').trim();
+  if (freeKey) return freeKey;
+  var legacyKey = String(props.getProperty('GEMINI_API_KEY') || '').trim();
+  if (legacyKey) return legacyKey;
   var settingSheet = ss.getSheetByName('設定');
   if (settingSheet) {
-    var sheetKey = settingSheet.getRange('B2').getValue();
-    if (sheetKey) return String(sheetKey).trim();
+    var sheetKey = String(settingSheet.getRange('B2').getValue() || '').trim();
+    if (sheetKey && sheetKey.indexOf('請在這裡貼上') === -1 && sheetKey.indexOf('已改存') === -1 && sheetKey.indexOf('建議改存') === -1) {
+      return sheetKey;
+    }
   }
   return '';
 }
