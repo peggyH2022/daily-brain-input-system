@@ -2190,6 +2190,23 @@ function isRateLimitOrUnavailableError_(message) {
   );
 }
 
+function isAuthOrKeyInvalidError_(message) {
+  const msg = String(message || '');
+  return (
+    msg.indexOf('(401)') !== -1 ||
+    msg.indexOf('(403)') !== -1 ||
+    msg.indexOf('API key not valid') !== -1 ||
+    msg.indexOf('API_KEY_INVALID') !== -1 ||
+    msg.indexOf('UNAUTHENTICATED') !== -1 ||
+    msg.indexOf('PERMISSION_DENIED') !== -1
+  );
+}
+
+function summarizeShortError_(message) {
+  const clean = sanitizeErrorText_(message).replace(/\s+/g, ' ').trim();
+  return clean.length > 160 ? (clean.slice(0, 160) + '...') : clean;
+}
+
 function isTransientGeminiError_(message) {
   const msg = String(message || '');
   return (
@@ -2256,7 +2273,7 @@ function callSingleGeminiRequest_(apiKey, modelName, prompt, useJsonMime, useGoo
     payload.tools = [{ google_search: {} }];
   }
 
-  const retryDelaysMs = [4000, 10000];
+  const retryDelaysMs = [3000];
   const retryLimit = (typeof maxRetries === 'number' && maxRetries >= 0)
     ? Math.min(maxRetries, retryDelaysMs.length)
     : retryDelaysMs.length;
@@ -2293,7 +2310,9 @@ function callSingleGeminiRequest_(apiKey, modelName, prompt, useJsonMime, useGoo
       return combinedText;
     } catch (err) {
       lastErr = new Error(sanitizeErrorText_(err.message));
-      const canRetry = (attempt < retryLimit) && isTransientGeminiError_(lastErr.message);
+      // 單次 Timeout 已耗時約 60 秒，直接跳出換下一個候選模型，不在同模型苦等
+      const isTimeoutErr = (lastErr.message.indexOf('Timeout') !== -1);
+      const canRetry = !isTimeoutErr && (attempt < retryLimit) && isTransientGeminiError_(lastErr.message);
       if (!canRetry) {
         break;
       }
@@ -2371,6 +2390,11 @@ function callGeminiWithAutoModel_(apiKey, preferredModel, prompt, options) {
   const usePaidFallback = (opts.usePaidFallback === true);
   const hasSeparatePaidKey = !!(paidApiKey && paidApiKey !== freeApiKey);
 
+  const startedAt = new Date().getTime();
+  const maxBudgetMs = (typeof opts.maxBudgetMs === 'number' && opts.maxBudgetMs > 0)
+    ? opts.maxBudgetMs
+    : 270000;
+
   let lastError = '';
   let paidRouteAttempted = false;
 
@@ -2388,13 +2412,22 @@ function callGeminiWithAutoModel_(apiKey, preferredModel, prompt, options) {
     if (preferPro) {
       const paidProList = buildTryModelList_(preferredModel, paidAvailable.pro || [], 3, false);
       for (let i = 0; i < paidProList.length; i++) {
+        if ((new Date().getTime() - startedAt) >= maxBudgetMs) {
+          lastError = 'Timeout（付費路線達總耗時保護上限）';
+          break;
+        }
         const modelName = paidProList[i];
+        const t0 = new Date().getTime();
         if (enableSearch) {
           try {
             const gRes = callGeminiWithGroundingFallback_(paidApiKey, modelName, prompt, helperFlashModel, paidApiKey);
             return { digest: gRes.digest, usedModel: gRes.usedModel + ' [付費Key]' };
           } catch (searchErr) {
-            lastError = modelName + ' (付費聯網): ' + sanitizeErrorText_(searchErr.message);
+            lastError = modelName + ' (付費聯網): ' + summarizeShortError_(searchErr.message);
+            if (isAuthOrKeyInvalidError_(searchErr.message)) {
+              console.log('付費 Key 驗證無效（耗時 ' + Math.round((new Date().getTime() - t0) / 1000) + ' 秒），立即切換回免費 Key 流程。');
+              break;
+            }
             console.log('付費 Pro 聯網查證失敗，改採該 Pro 模型純 JSON 備援：' + lastError);
             try {
               const rawJsonOnly = callSingleGeminiRequest_(paidApiKey, modelName, prompt, true, false);
@@ -2403,7 +2436,9 @@ function callGeminiWithAutoModel_(apiKey, preferredModel, prompt, options) {
                 usedModel: modelName + ' (純JSON備援) [付費Key]'
               };
             } catch (proErr) {
-              lastError = modelName + ' (付費): ' + sanitizeErrorText_(proErr.message);
+              lastError = modelName + ' (付費): ' + summarizeShortError_(proErr.message);
+              console.log('付費模型 ' + modelName + ' 失敗（耗時 ' + Math.round((new Date().getTime() - t0) / 1000) + ' 秒）：' + lastError);
+              if (isAuthOrKeyInvalidError_(proErr.message)) break;
             }
           }
         } else {
@@ -2414,18 +2449,27 @@ function callGeminiWithAutoModel_(apiKey, preferredModel, prompt, options) {
               usedModel: modelName + ' [付費Key]'
             };
           } catch (proErr) {
-            lastError = modelName + ' (付費): ' + sanitizeErrorText_(proErr.message);
+            lastError = modelName + ' (付費): ' + summarizeShortError_(proErr.message);
+            console.log('付費模型 ' + modelName + ' 失敗（耗時 ' + Math.round((new Date().getTime() - t0) / 1000) + ' 秒）：' + lastError);
+            if (isAuthOrKeyInvalidError_(proErr.message)) break;
           }
         }
       }
     } else if (enableSearch) {
       for (let s = 0; s < paidFlashList.length; s++) {
+        if ((new Date().getTime() - startedAt) >= maxBudgetMs) {
+          lastError = 'Timeout（付費聯網達總耗時保護上限）';
+          break;
+        }
         const sModel = paidFlashList[s];
+        const t0 = new Date().getTime();
         try {
           const sfRes = callGeminiWithGroundingFallback_(paidApiKey, sModel, prompt, helperFlashModel, paidApiKey);
           return { digest: sfRes.digest, usedModel: sfRes.usedModel + ' [付費Key]' };
         } catch (sfErr) {
-          lastError = sModel + ' (付費Flash聯網): ' + sanitizeErrorText_(sfErr.message);
+          lastError = sModel + ' (付費Flash聯網): ' + summarizeShortError_(sfErr.message);
+          console.log('付費聯網模型 ' + sModel + ' 失敗（耗時 ' + Math.round((new Date().getTime() - t0) / 1000) + ' 秒）：' + lastError);
+          if (isAuthOrKeyInvalidError_(sfErr.message)) break;
         }
       }
     }
@@ -2439,9 +2483,17 @@ function callGeminiWithAutoModel_(apiKey, preferredModel, prompt, options) {
   const freeFlashList = buildTryModelList_(preferredModel, freeAvailable.flash || [], 5, true);
   let sawRateLimitOr503 = false;
   let freeLastError = '';
+  let budgetExceeded = false;
 
   for (let j = 0; j < freeFlashList.length; j++) {
+    if ((new Date().getTime() - startedAt) >= maxBudgetMs) {
+      budgetExceeded = true;
+      freeLastError = 'Timeout（已達 4.5 分鐘執行安全上限，主動結束輪巡交由自動補跑處理）';
+      console.log(freeLastError);
+      break;
+    }
     const flashModel = freeFlashList[j];
+    const t0 = new Date().getTime();
     try {
       const rawFlash = callSingleGeminiRequest_(freeApiKey, flashModel, prompt, true, false);
       const suffix = paidRouteAttempted ? (' (' + tierMode + '退回免費Key)') : '';
@@ -2450,9 +2502,13 @@ function callGeminiWithAutoModel_(apiKey, preferredModel, prompt, options) {
         usedModel: flashModel + suffix
       };
     } catch (flashErr) {
-      freeLastError = flashModel + ': ' + sanitizeErrorText_(flashErr.message);
+      freeLastError = flashModel + ': ' + summarizeShortError_(flashErr.message);
+      console.log('免費模型 ' + flashModel + ' 失敗（耗時 ' + Math.round((new Date().getTime() - t0) / 1000) + ' 秒）：' + freeLastError);
       if (isRateLimitOrUnavailableError_(flashErr.message)) {
         sawRateLimitOr503 = true;
+      }
+      if (isAuthOrKeyInvalidError_(flashErr.message)) {
+        break;
       }
     }
   }
@@ -2460,8 +2516,9 @@ function callGeminiWithAutoModel_(apiKey, preferredModel, prompt, options) {
   lastError = freeLastError || lastError;
 
   // 僅於遇到 HTTP 429 或 503，且 USE_PAID_FALLBACK=true、已設定不同把付費 Key、
-  // 且前面未在規則 3 已用付費 Key 失敗時，才改用付費 Key 最多重試 1 次（動態挑可用模型）
-  if (sawRateLimitOr503 && usePaidFallback && hasSeparatePaidKey && !paidRouteAttempted) {
+  // 未超時、且前面未在規則 3 已用付費 Key 失敗時，才改用付費 Key 最多重試 1 次（動態挑可用模型）
+  const hasRemainingBudget = ((new Date().getTime() - startedAt) < maxBudgetMs);
+  if (!budgetExceeded && hasRemainingBudget && sawRateLimitOr503 && usePaidFallback && hasSeparatePaidKey && !paidRouteAttempted) {
     console.log('免費 Key 遇到 429/503 且已開啟 USE_PAID_FALLBACK，改用付費 Key 進行單次備援重試。');
     const paidFallbackAvail = getAvailableGeminiModels_(paidApiKey, 'PAID');
     const paidFallbackCandidates = buildTryModelList_(preferredModel, paidFallbackAvail.flash || [], 3, true);
@@ -2476,7 +2533,7 @@ function callGeminiWithAutoModel_(apiKey, preferredModel, prompt, options) {
       };
     } catch (paidRetryErr) {
       throw new Error('免費 Key 遇 429/503 後以付費 Key 單次備援重試仍失敗（模型：'
-        + paidFallbackModel + '）：' + sanitizeErrorText_(paidRetryErr.message));
+        + paidFallbackModel + '）：' + summarizeShortError_(paidRetryErr.message));
     }
   }
 
