@@ -266,6 +266,7 @@ function setTierMode_(targetMode) {
     cache.remove('GEMINI_MODELS_CACHE_V1');
     cache.remove('GEMINI_MODELS_CACHE_V1_FREE');
     cache.remove('GEMINI_MODELS_CACHE_V1_PAID');
+    cache.remove('CENTRAL_TIER_CONFIG_CACHE_V1');
   } catch (e) {
     // 忽略快取清理異常
   }
@@ -356,6 +357,124 @@ function parseBoolFlag_(val) {
   return String(val || '').trim().toLowerCase() === 'true';
 }
 
+function parseCentralTierValue_(rawVal) {
+  const s = String(rawVal || '').trim().toUpperCase();
+  if (s === 'FREE' || s === 'PRO' || s === 'AUTO') return s;
+  return '';
+}
+
+function parseCentralBoolValue_(rawVal) {
+  if (rawVal === true) return true;
+  if (rawVal === false) return false;
+  const s = String(rawVal === null || rawVal === undefined ? '' : rawVal).trim().toLowerCase();
+  if (s === 'true' || s === '1' || s === 'yes' || s === 'on') return true;
+  if (s === 'false' || s === '0' || s === 'no' || s === 'off') return false;
+  return null;
+}
+
+function resolveCentralTierPayload_(payload, projectKey) {
+  if (!payload || typeof payload !== 'object') return null;
+  const globalCfg = (payload.global && typeof payload.global === 'object') ? payload.global : {};
+  const projects = (payload.projects && typeof payload.projects === 'object') ? payload.projects : {};
+  const projCfg = (projects[projectKey] && typeof projects[projectKey] === 'object') ? projects[projectKey] : {};
+
+  let resolvedMode = '';
+  const projModeRaw = String(projCfg.tier_mode || '').trim().toUpperCase();
+  if (projModeRaw && projModeRaw !== 'INHERIT') {
+    resolvedMode = parseCentralTierValue_(projModeRaw) || 'FREE';
+  } else {
+    const globalModeRaw = String(globalCfg.tier_mode || '').trim().toUpperCase();
+    resolvedMode = parseCentralTierValue_(globalModeRaw) || 'FREE';
+  }
+
+  let resolvedFallback = false;
+  const projFbRaw = projCfg.use_paid_fallback;
+  const projFbUpper = String(projFbRaw === null || projFbRaw === undefined ? '' : projFbRaw).trim().toUpperCase();
+  if (projFbUpper && projFbUpper !== 'INHERIT') {
+    const parsedProjFb = parseCentralBoolValue_(projFbRaw);
+    resolvedFallback = (parsedProjFb === true);
+  } else {
+    const parsedGlobalFb = parseCentralBoolValue_(globalCfg.use_paid_fallback);
+    resolvedFallback = (parsedGlobalFb === true);
+  }
+
+  return {
+    tierMode: resolvedMode,
+    usePaidFallback: resolvedFallback
+  };
+}
+
+function fetchCentralTierConfig_(props, projectKey) {
+  const url = String(props.getProperty('TIER_CONFIG_URL') || '').trim();
+  if (!url) return null;
+  if (url.toLowerCase().indexOf('https://') !== 0) {
+    console.log('[CentralConfig] TIER_CONFIG_URL 非 https://，為安全起見忽略並退回本地設定。');
+    return null;
+  }
+
+  const cacheKey = 'CENTRAL_TIER_CONFIG_CACHE_V1';
+  try {
+    const cached = CacheService.getScriptCache().get(cacheKey);
+    if (cached) {
+      const parsedCache = JSON.parse(cached);
+      if (parsedCache && parsedCache.tierMode) {
+        return parsedCache;
+      }
+    }
+  } catch (e) {
+    // 忽略快取讀取異常
+  }
+
+  const token = String(props.getProperty('TIER_CONFIG_TOKEN') || '').trim();
+  const headers = {
+    'User-Agent': 'personal-tools-tier-config'
+  };
+  if (url.toLowerCase().indexOf('https://api.github.com/') === 0) {
+    headers['Accept'] = 'application/vnd.github.raw+json';
+    headers['X-GitHub-Api-Version'] = '2022-11-28';
+  }
+  if (token) {
+    headers['Authorization'] = 'Bearer ' + token;
+  }
+
+  try {
+    const res = UrlFetchApp.fetch(url, {
+      method: 'get',
+      headers: headers,
+      muteHttpExceptions: true
+    });
+    const code = res.getResponseCode();
+    if (code !== 200) {
+      console.log('[CentralConfig] 讀取中央設定失敗（HTTP ' + code + '），退回本地設定。');
+      return null;
+    }
+    let payload = JSON.parse(res.getContentText());
+    if (payload && payload.encoding === 'base64' && typeof payload.content === 'string') {
+      const decoded = Utilities.newBlob(
+        Utilities.base64Decode(payload.content.replace(/\s+/g, ''))
+      ).getDataAsString('UTF-8');
+      payload = JSON.parse(decoded);
+    }
+    const resolved = resolveCentralTierPayload_(payload, projectKey);
+    if (!resolved) {
+      console.log('[CentralConfig] 中央設定格式無效，退回本地設定。');
+      return null;
+    }
+    try {
+      CacheService.getScriptCache().put(cacheKey, JSON.stringify(resolved), 300);
+    } catch (cacheErr) {
+      // 忽略快取寫入異常
+    }
+    return resolved;
+  } catch (err) {
+    const safeMsg = (typeof sanitizeErrorMessage_ === 'function')
+      ? sanitizeErrorMessage_(err.message, [token])
+      : String(err.message || err).split(token || '\u0000').join('***');
+    console.log('[CentralConfig] 讀取中央設定異常，退回本地設定：' + safeMsg);
+    return null;
+  }
+}
+
 function loadBaseConfig_(ss) {
   const configSheet = ss.getSheetByName('設定');
   if (!configSheet) {
@@ -390,13 +509,19 @@ function loadBaseConfig_(ss) {
   const sheetFallback = config['啟用付費備援 (USE_PAID_FALLBACK)'] !== undefined
     ? config['啟用付費備援 (USE_PAID_FALLBACK)']
     : config['USE_PAID_FALLBACK'];
-  const usePaidFallback = (propFallback !== null && propFallback !== undefined && String(propFallback).trim() !== '')
+  const localUsePaidFallback = (propFallback !== null && propFallback !== undefined && String(propFallback).trim() !== '')
     ? parseBoolFlag_(propFallback)
     : parseBoolFlag_(sheetFallback);
 
   const propTier = String(props.getProperty('TIER_MODE') || '').trim();
   const sheetTier = String(config['執行模式 (TIER_MODE)'] || config['TIER_MODE'] || '').trim();
-  const tierMode = normalizeTierMode_(propTier || sheetTier || 'AUTO');
+  const localTierMode = normalizeTierMode_(propTier || sheetTier || 'AUTO');
+
+  const centralCfg = fetchCentralTierConfig_(props, 'daily-brain-input-system');
+  const tierMode = (centralCfg && centralCfg.tierMode) ? centralCfg.tierMode : localTierMode;
+  const usePaidFallback = (centralCfg && typeof centralCfg.usePaidFallback === 'boolean')
+    ? centralCfg.usePaidFallback
+    : localUsePaidFallback;
   const emailVal = String(config['收件 Email'] || '').trim() || Session.getActiveUser().getEmail();
 
   return {
