@@ -17,7 +17,7 @@
 1. 點擊下方連結複製一份乾淨範本到你自己的 Google 雲端硬碟：  
    👉 **[複製「每日腦力輸入系統」公開範本](https://docs.google.com/spreadsheets/d/13iWzHA1G12swQowq44C1lH7aMY0eQGnxVjQ6EMWdlU0/copy)**
 2. 複製完成後，點上方選單 **「擴充功能」→「Apps Script」** 打開內建程式編輯器。
-   - 若你是從 GitHub 下載程式碼手動建立空白試算表：依序貼上 `程式碼.gs`、`Literature.gs`、`WebApp.gs`，並在專案設定勾選「在編輯器中顯示 `appsscript.json` 資訊清單檔案」後貼上 `appsscript.json`，再執行一次 `setupSystem` 即可自動建齊所有分頁與表頭。
+   - 若你是從 GitHub 下載程式碼手動建立空白試算表：依序貼上 `程式碼.gs`、`GeminiClient.gs`、`Export.gs`、`Literature.gs`、`WebApp.gs`，並在專案設定勾選「在編輯器中顯示 `appsscript.json` 資訊清單檔案」後貼上 `appsscript.json`，再執行一次 `setupSystem` 即可自動建齊所有分頁與表頭。
 
 > ⚠️ 第一次按下「執行」時，Google 會跳出授權畫面，請點「進階」→「前往『未命名專案／每日腦力輸入系統』（不安全）」→「允許」。這是因為腳本是你自己帳號建立的私人程式，系統只要求「寄信給自己」與「讀寫這一份試算表」等最精簡權限，不會偷看你的信箱或其他雲端檔案。
 

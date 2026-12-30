@@ -63,6 +63,12 @@ function runLiteratureDigest_(isTest, forceRun) {
 
   var poolSheet = lit_getOrCreatePoolSheet_(ss);
   var logSheet = lit_getOrCreateLogSheet_(ss);
+  var todayStr = lit_formatDateStr_(new Date());
+
+  if (!isTest && !forceRun && typeof isAlreadySentToday_ === 'function' && isAlreadySentToday_(logSheet, todayStr)) {
+    Logger.log('每週文學賞析今日已寄送過，本日略過重複執行。');
+    return;
+  }
 
   var selectedCategory = lit_pickLeastUsedCategory_(poolSheet);
   var readTitles = lit_getReadTitles_(logSheet);
@@ -95,7 +101,6 @@ function runLiteratureDigest_(isTest, forceRun) {
     throw new Error('文學賞析 JSON 格式異常（缺少標題欄位）');
   }
 
-  var todayStr = lit_formatDateStr_(new Date());
   var interactionUrl = '';
   if (!isTest) {
     var sessionId = web_createSession_('lit_main', {
@@ -798,6 +803,9 @@ function lit_formatDateStr_(dateObj) {
 }
 
 function lit_escapeHtml_(str) {
+  if (typeof escapeHtml_ === 'function') {
+    return escapeHtml_(str);
+  }
   return String(str || '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')

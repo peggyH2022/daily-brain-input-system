@@ -542,8 +542,9 @@ function web_handleKnowledgeSubmit_(ss, props, session, payload) {
   if (thought) replyParts.push(thought);
 
   var logSheet = ss.getSheetByName('歷史與想法');
-  if (logSheet && replyParts.length > 0) {
-    web_updateSheetReply_(logSheet, session.date, session.title, 4, 6, replyParts.join('｜'));
+  if (logSheet) {
+    var kReplyText = replyParts.length > 0 ? replyParts.join('｜') : '已閱讀';
+    web_updateSheetReply_(logSheet, session.date, session.title, 4, 6, kReplyText);
   }
 
   return {
@@ -606,8 +607,9 @@ function web_handleLifeSubmit_(ss, props, session, payload) {
   if (addedQuestions.length > 0) replyParts.push('新增疑問:' + addedQuestions.join('；'));
 
   var lifeSheet = ss.getSheetByName('生活原理紀錄');
-  if (lifeSheet && replyParts.length > 0) {
-    web_updateSheetReply_(lifeSheet, session.date, session.title, 4, 6, replyParts.join('｜'));
+  if (lifeSheet) {
+    var lReplyText = replyParts.length > 0 ? replyParts.join('｜') : '已閱讀';
+    web_updateSheetReply_(lifeSheet, session.date, session.title, 4, 6, lReplyText);
   }
 
   return {
@@ -645,8 +647,9 @@ function web_handlePolicySubmit_(ss, props, session, payload) {
   if (thought) replyParts.push(thought);
 
   var policySheet = ss.getSheetByName('政策拆解紀錄');
-  if (policySheet && replyParts.length > 0) {
-    web_updateSheetReply_(policySheet, session.date, session.title, 4, 6, replyParts.join('｜'));
+  if (policySheet) {
+    var pReplyText = replyParts.length > 0 ? replyParts.join('｜') : '已閱讀';
+    web_updateSheetReply_(policySheet, session.date, session.title, 4, 6, pReplyText);
   }
 
   return {
@@ -749,6 +752,17 @@ function web_evaluateQuiz_(props, masteredKey, reinforceKey, quiz, userAnswer) {
   };
 }
 
+function web_formatDateCell_(val) {
+  if (typeof formatSheetDate_ === 'function') {
+    return formatSheetDate_(val);
+  }
+  if (!val) return '';
+  if (Object.prototype.toString.call(val) === '[object Date]' && !isNaN(val.getTime())) {
+    return Utilities.formatDate(val, 'Asia/Taipei', 'yyyy-MM-dd');
+  }
+  return String(val).trim();
+}
+
 function web_updateSheetReply_(sheet, dateStr, titleStr, replyCol, statusCol, replyText) {
   var lastRow = sheet.getLastRow();
   if (lastRow < 2) return;
@@ -758,9 +772,9 @@ function web_updateSheetReply_(sheet, dateStr, titleStr, replyCol, statusCol, re
   var targetRow = lastRow;
 
   for (var i = rows.length - 1; i >= 0; i--) {
-    var rDate = rows[i][0] ? String(rows[i][0]) : '';
+    var rDate = web_formatDateCell_(rows[i][0]);
     var rTitle = String(rows[i][2] || '');
-    if ((dateStr && rDate.indexOf(dateStr) !== -1) || (titleStr && rTitle.indexOf(titleStr) !== -1)) {
+    if ((dateStr && rDate === dateStr) || (titleStr && rTitle.indexOf(titleStr) !== -1)) {
       targetRow = startRow + i;
       break;
     }
@@ -1283,6 +1297,9 @@ function web_renderLifeQaOnlyPageHtml_(token) {
 
 
 function web_escapeHtml_(str) {
+  if (typeof escapeHtml_ === 'function') {
+    return escapeHtml_(str);
+  }
   return String(str || '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')

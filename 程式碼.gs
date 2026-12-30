@@ -200,17 +200,20 @@ function getOrCreatePolicyLogSheet_(ss) {
 
 function onOpen() {
   try {
-    SpreadsheetApp.getUi()
-      .createMenu('🧠 每日腦力輸入')
-      .addItem('切換模式：AUTO（優先 Pro，自動退回免費）', 'setTierAuto')
+    const ui = SpreadsheetApp.getUi();
+    const maintSubMenu = ui.createMenu('⚙️ 系統維護')
+      .addItem('搬移舊場次至隱藏分頁（清理指令碼屬性）', 'migrateWebSessionsToSheet')
+      .addItem('初始化／補齊所有分頁表頭', 'setupSystem');
+
+    ui.createMenu('🧠 每日腦力輸入')
+      .addItem('切換模式：AUTO（優先付費，自動退回免費）', 'setTierAuto')
       .addItem('切換模式：FREE（純免費 Flash 模式）', 'setTierFree')
-      .addItem('切換模式：PRO（強制付費＋聯網查證）', 'setTierPro')
+      .addItem('切換模式：PRO（付費優先＋聯網查證）', 'setTierPro')
       .addSeparator()
       .addItem('匯出知識歸檔 JSON（寄至信箱）', 'exportArchiveJson')
       .addItem('匯出 NotebookLM 友善摘要（.md 寄至信箱）', 'exportNotebookLmMarkdown')
       .addSeparator()
-      .addItem('搬移舊場次至隱藏分頁（清理指令碼屬性）', 'migrateWebSessionsToSheet')
-      .addItem('初始化／補齊所有分頁表頭', 'setupSystem')
+      .addSubMenu(maintSubMenu)
       .addToUi();
   } catch (e) {
     console.log('略過建立試算表選單：' + e.message);
@@ -419,6 +422,16 @@ function isLastRowUnanswered_(sheet, statusCol) {
   return (statusVal === '');
 }
 
+function isAlreadySentToday_(sheet, todayStr) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2 || !todayStr) return false;
+  const lastDateVal = sheet.getRange(lastRow, 1).getValue();
+  const lastDateStr = (typeof formatSheetDate_ === 'function')
+    ? formatSheetDate_(lastDateVal)
+    : String(lastDateVal || '').trim();
+  return (lastDateStr === todayStr);
+}
+
 function runKnowledgeDigest_(isTest) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const cfg = loadBaseConfig_(ss);
@@ -426,6 +439,11 @@ function runKnowledgeDigest_(isTest) {
   const logSheet = ss.getSheetByName('歷史與想法');
   if (!domainSheet || !logSheet) {
     throw new Error('找不到「領域池」或「歷史與想法」分頁');
+  }
+  const todayStr = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd');
+  if (!isTest && isAlreadySentToday_(logSheet, todayStr)) {
+    console.log('知識演化樹今日已寄送過，本日略過重複執行。');
+    return;
   }
   if (!isTest && isLastRowUnanswered_(logSheet, 6)) {
     console.log('知識演化樹上一封尚未作答，本日略過寄送。');
@@ -539,7 +557,6 @@ function runKnowledgeDigest_(isTest) {
     lowFamiliarityDomains.push(activeDomains[i]);
   }
 
-  const todayStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
   const treePlan = determineTreePlan_(
     prevState,
     userChoice,
@@ -591,6 +608,10 @@ function runKnowledgeDigest_(isTest) {
   const usedModel = result.usedModel;
 
   appendOptionD_(digest);
+
+  if (!digest || !digest.item || !String(digest.item.title || '').trim() || !String(digest.item.process || digest.item.cause || '').trim()) {
+    throw new Error('知識演化樹 JSON 格式異常（缺少標題或核心內容欄位）');
+  }
 
   const treeChartInfo = buildAndSaveTreeMap_(
     ss,
@@ -988,6 +1009,11 @@ function runLifeDigest_(isTest) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const cfg = loadBaseConfig_(ss);
   const lifeSheet = getOrCreateLifeLogSheet_(ss);
+  const todayStr = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd');
+  if (!isTest && isAlreadySentToday_(lifeSheet, todayStr)) {
+    console.log('每日生活原理今日已寄送過，本日略過重複執行。');
+    return;
+  }
   if (!isTest && isLastRowUnanswered_(lifeSheet, 6)) {
     console.log('每日生活原理上一封尚未作答，本日略過寄送。');
     return;
@@ -1030,7 +1056,6 @@ function runLifeDigest_(isTest) {
   }
 
   const quizHistory = pickPastQuizTarget_(lifeSheet, masteredTitles, 3);
-  const todayStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
 
   const prompt = buildLifePrompt_(
     cfg.wordLimit,
@@ -1055,6 +1080,9 @@ function runLifeDigest_(isTest) {
 
   const normalizedLife = normalizeLifeDigest_(digest);
   const hasValidQa = normalizedLife.hasValidQa;
+  if (!normalizedLife.items || normalizedLife.items.length === 0 || !String(normalizedLife.items[0].title || '').trim()) {
+    throw new Error('生活原理 JSON 格式異常（缺少有效生活常識或技巧卡片）');
+  }
 
   const plainLines = [];
   const usedDomainsList = [];
@@ -1217,6 +1245,11 @@ function runPolicyDigest_(isTest) {
   const cfg = loadBaseConfig_(ss);
   const policyPoolSheet = getOrCreatePolicyPoolSheet_(ss);
   const policySheet = getOrCreatePolicyLogSheet_(ss);
+  const todayStr = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd');
+  if (!isTest && isAlreadySentToday_(policySheet, todayStr)) {
+    console.log('政策演進脈絡今日已寄送過，本日略過重複執行。');
+    return;
+  }
   if (!isTest && isLastRowUnanswered_(policySheet, 6)) {
     console.log('政策演進脈絡上一封尚未作答，本日略過寄送。');
     return;
@@ -1341,7 +1374,6 @@ function runPolicyDigest_(isTest) {
   }
 
   const quizHistory = pickPastQuizTarget_(policySheet, masteredTitles, 1);
-  const todayStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
 
   const prompt = buildPolicyPrompt_(
     cfg.wordLimit,
@@ -1366,6 +1398,9 @@ function runPolicyDigest_(isTest) {
   appendOptionD_(digest);
 
   const it = digest.item || (digest.items && digest.items[0]) || {};
+  if (!it || !String(it.title || '').trim() || !String(it.problem || it.approach || '').trim()) {
+    throw new Error('政策演進 JSON 格式異常（缺少標題或核心因果內容）');
+  }
   const seriesCompleted = (seriesStage >= 3);
 
   let interactionUrl = '';
@@ -2083,469 +2118,8 @@ function buildPolicyEmailHtml_(todayStr, digest, pickedPolicyTopic, seriesPlan, 
 }
 
 
-// ==========================================
-// Gemini API 動態模型輪巡、快取與雙金鑰分流／備援
-// ==========================================
-function sanitizeErrorText_(text) {
-  return String(text || '').replace(/([?&]key=)[^&\s"']+/gi, '$1[REDACTED]');
-}
 
-function getAvailableGeminiModels_(apiKey, keyTag) {
-  const tag = String(keyTag || 'FREE').toUpperCase();
-  const cacheKey = 'GEMINI_MODELS_CACHE_V1_' + tag;
-  const cache = CacheService.getScriptCache();
-  try {
-    const cachedRaw = cache.get(cacheKey);
-    if (cachedRaw) {
-      const cachedObj = JSON.parse(cachedRaw);
-      if (cachedObj && cachedObj.flash && cachedObj.flash.length > 0) {
-        return cachedObj;
-      }
-    }
-  } catch (e) {
-    // 略過異常快取
-  }
-
-  const listUrl = 'https://generativelanguage.googleapis.com/v1beta/models?key=' + apiKey;
-  let resp = null;
-  try {
-    resp = UrlFetchApp.fetch(listUrl, { method: 'get', muteHttpExceptions: true });
-  } catch (err) {
-    return { pro: ['gemini-pro-latest'], flash: ['gemini-flash-latest'] };
-  }
-
-  if (!resp || resp.getResponseCode() !== 200) {
-    return { pro: ['gemini-pro-latest'], flash: ['gemini-flash-latest'] };
-  }
-
-  const data = JSON.parse(resp.getContentText());
-  const models = data.models || [];
-  const proCandidates = [];
-  const flashCandidates = [];
-  const excludedKeywords = [
-    'tts', 'image', 'audio', 'live', 'thinking', 'embedding',
-    'vision', 'robotics', 'computer-use', 'deep-research', 'aqa'
-  ];
-
-  for (let i = 0; i < models.length; i++) {
-    const m = models[i];
-    const rawName = String(m.name || '').replace('models/', '');
-    const methods = m.supportedGenerationMethods || [];
-    if (methods.indexOf('generateContent') === -1) continue;
-    if (rawName.indexOf('gemini-') !== 0) continue;
-
-    let isExcluded = false;
-    for (let k = 0; k < excludedKeywords.length; k++) {
-      if (rawName.indexOf(excludedKeywords[k]) !== -1) {
-        isExcluded = true;
-        break;
-      }
-    }
-    if (isExcluded) continue;
-
-    if (rawName.indexOf('pro') !== -1) {
-      proCandidates.push(rawName);
-    } else if (rawName.indexOf('flash') !== -1) {
-      flashCandidates.push(rawName);
-    }
-  }
-
-  proCandidates.sort(function(a, b) { return scoreModel_(b) - scoreModel_(a); });
-  flashCandidates.sort(function(a, b) { return scoreModel_(b) - scoreModel_(a); });
-
-  const result = {
-    pro: proCandidates.length > 0 ? proCandidates : ['gemini-pro-latest'],
-    flash: flashCandidates.length > 0 ? flashCandidates : ['gemini-flash-latest']
-  };
-
-  try {
-    cache.put(cacheKey, JSON.stringify(result), 21600);
-  } catch (e) {
-    // 快取寫入失敗不影響流程
-  }
-  return result;
-}
-
-function getAvailableFlashModels_(apiKey) {
-  return getAvailableGeminiModels_(apiKey, 'FREE').flash;
-}
-
-function scoreModel_(name) {
-  let score = 0;
-  const verMatch = name.match(/gemini-(\d+(?:\.\d+)?)/);
-  if (verMatch) score += parseFloat(verMatch[1]) * 100;
-  if (name.indexOf('lite') === -1) score += 20;
-  if (name.indexOf('preview') === -1 && name.indexOf('exp') === -1) score += 10;
-  if (name.indexOf('-00') === -1 && name.indexOf('latest') === -1) score += 5;
-  return score;
-}
-
-function isRateLimitOrUnavailableError_(message) {
-  const msg = String(message || '');
-  return (
-    msg.indexOf('(429)') !== -1 ||
-    msg.indexOf('(503)') !== -1 ||
-    msg.indexOf('RESOURCE_EXHAUSTED') !== -1 ||
-    msg.indexOf('UNAVAILABLE') !== -1
-  );
-}
-
-function isAuthOrKeyInvalidError_(message) {
-  const msg = String(message || '');
-  return (
-    msg.indexOf('(401)') !== -1 ||
-    msg.indexOf('(403)') !== -1 ||
-    msg.indexOf('API key not valid') !== -1 ||
-    msg.indexOf('API_KEY_INVALID') !== -1 ||
-    msg.indexOf('UNAUTHENTICATED') !== -1 ||
-    msg.indexOf('PERMISSION_DENIED') !== -1
-  );
-}
-
-function summarizeShortError_(message) {
-  const clean = sanitizeErrorText_(message).replace(/\s+/g, ' ').trim();
-  return clean.length > 160 ? (clean.slice(0, 160) + '...') : clean;
-}
-
-function isTransientGeminiError_(message) {
-  const msg = String(message || '');
-  return (
-    msg.indexOf('(503)') !== -1 ||
-    msg.indexOf('(500)') !== -1 ||
-    msg.indexOf('(502)') !== -1 ||
-    msg.indexOf('(504)') !== -1 ||
-    msg.indexOf('(429)') !== -1 ||
-    msg.indexOf('UNAVAILABLE') !== -1 ||
-    msg.indexOf('high demand') !== -1 ||
-    msg.indexOf('RESOURCE_EXHAUSTED') !== -1 ||
-    msg.indexOf('Timeout') !== -1 ||
-    msg.indexOf('Address unavailable') !== -1 ||
-    msg.indexOf('格式異常') !== -1 ||
-    msg.indexOf('缺少標題') !== -1 ||
-    msg.indexOf('缺少題目') !== -1
-  );
-}
-
-function isGroundingJsonConflict_(message) {
-  const msg = String(message || '').toLowerCase();
-  if (msg.indexOf('(400)') === -1 && msg.indexOf('invalid_argument') === -1) {
-    return false;
-  }
-  return (
-    msg.indexOf('response_mime_type') !== -1 ||
-    msg.indexOf('responsemimetype') !== -1 ||
-    msg.indexOf('application/json') !== -1 ||
-    msg.indexOf('google_search') !== -1 ||
-    msg.indexOf('tool') !== -1 ||
-    msg.indexOf('grounding') !== -1 ||
-    msg.indexOf('controlled generation') !== -1
-  );
-}
-
-function extractJsonFromText_(rawText) {
-  let cleaned = String(rawText || '').trim();
-  cleaned = cleaned
-    .replace(/^\x60{3}(?:json)?\s*/i, '')
-    .replace(/\x60{3}\s*$/, '')
-    .trim();
-  try {
-    return JSON.parse(cleaned);
-  } catch (e) {
-    const firstBrace = cleaned.indexOf('{');
-    const lastBrace = cleaned.lastIndexOf('}');
-    if (firstBrace !== -1 && lastBrace > firstBrace) {
-      return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
-    }
-    throw e;
-  }
-}
-
-function callSingleGeminiRequest_(apiKey, modelName, prompt, useJsonMime, useGoogleSearch, maxRetries) {
-  const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent?key=' + apiKey;
-  const payload = {
-    contents: [{ parts: [{ text: prompt }] }],
-    generationConfig: { temperature: 0.7 }
-  };
-  if (useJsonMime) {
-    payload.generationConfig.responseMimeType = 'application/json';
-  }
-  if (useGoogleSearch) {
-    payload.tools = [{ google_search: {} }];
-  }
-
-  const retryDelaysMs = [3000];
-  const retryLimit = (typeof maxRetries === 'number' && maxRetries >= 0)
-    ? Math.min(maxRetries, retryDelaysMs.length)
-    : retryDelaysMs.length;
-  let lastErr = null;
-
-  for (let attempt = 0; attempt <= retryLimit; attempt++) {
-    try {
-      const response = UrlFetchApp.fetch(url, {
-        method: 'post',
-        contentType: 'application/json',
-        payload: JSON.stringify(payload),
-        muteHttpExceptions: true
-      });
-      const code = response.getResponseCode();
-      const text = response.getContentText();
-      if (code !== 200) {
-        throw new Error('Gemini API 呼叫失敗 (' + code + ')：' + sanitizeErrorText_(text));
-      }
-
-      const parsed = JSON.parse(text);
-      const parts = (parsed.candidates && parsed.candidates[0] && parsed.candidates[0].content && parsed.candidates[0].content.parts)
-        ? parsed.candidates[0].content.parts
-        : [];
-      const textSegments = [];
-      for (let p = 0; p < parts.length; p++) {
-        if (parts[p] && parts[p].text) {
-          textSegments.push(String(parts[p].text));
-        }
-      }
-      const combinedText = textSegments.join('\n').trim();
-      if (!combinedText) {
-        throw new Error('Gemini 回傳空內容（格式異常）');
-      }
-      return combinedText;
-    } catch (err) {
-      lastErr = new Error(sanitizeErrorText_(err.message));
-      // 單次 Timeout 已耗時約 60 秒，直接跳出換下一個候選模型，不在同模型苦等
-      const isTimeoutErr = (lastErr.message.indexOf('Timeout') !== -1);
-      const canRetry = !isTimeoutErr && (attempt < retryLimit) && isTransientGeminiError_(lastErr.message);
-      if (!canRetry) {
-        break;
-      }
-      Utilities.sleep(retryDelaysMs[attempt]);
-    }
-  }
-  throw lastErr || new Error('Gemini 呼叫失敗');
-}
-
-function callGeminiWithGroundingFallback_(apiKey, modelName, prompt, helperFlashModel, helperApiKey) {
-  try {
-    const rawDirect = callSingleGeminiRequest_(apiKey, modelName, prompt, true, true);
-    return {
-      digest: extractJsonFromText_(rawDirect),
-      usedModel: modelName + ' + 聯網查證'
-    };
-  } catch (err) {
-    if (!isGroundingJsonConflict_(err.message)) {
-      throw err;
-    }
-    // 該模型不支援同時開啟聯網查證與固定 JSON 輸出，改採兩段式：
-    // 第一段（輔助查證筆記）優先由 Flash 執行以節省 Pro 抵免額，第二段再由主模型定稿
-    const researchPrompt = '請先使用聯網搜尋查證與以下任務相關的關鍵年代、科學事實、法規與真實背景，'
-      + '並用繁體中文條列精簡查證筆記（約 300～500 字，不需輸出 JSON）：\n\n'
-      + prompt;
-    let researchNotes = '';
-    let usedFlashHelper = false;
-    const firstStageKey = helperApiKey || apiKey;
-    if (helperFlashModel && helperFlashModel !== modelName) {
-      try {
-        researchNotes = callSingleGeminiRequest_(firstStageKey, helperFlashModel, researchPrompt, false, true);
-        usedFlashHelper = true;
-      } catch (helperErr) {
-        console.log('Flash 輔助聯網查證失敗，改由主模型執行第一段查證：' + sanitizeErrorText_(helperErr.message));
-      }
-    }
-    if (!researchNotes) {
-      researchNotes = callSingleGeminiRequest_(apiKey, modelName, researchPrompt, false, true);
-    }
-    const jsonPrompt = prompt
-      + '\n\n【以下為剛完成的聯網查證筆記，請優先以其中已核實的事實與年代撰寫內容，並嚴格輸出 JSON】：\n'
-      + researchNotes;
-    const rawFinal = callSingleGeminiRequest_(apiKey, modelName, jsonPrompt, true, false);
-    const tag = usedFlashHelper ? ' + Flash輔助聯網' : ' + 兩段聯網查證';
-    return {
-      digest: extractJsonFromText_(rawFinal),
-      usedModel: modelName + tag
-    };
-  }
-}
-
-function buildTryModelList_(preferredModel, candidates, maxCount, freeOnly) {
-  const list = [];
-  if (preferredModel && preferredModel.toLowerCase() !== 'auto') {
-    if (!freeOnly || preferredModel.toLowerCase().indexOf('flash') !== -1) {
-      list.push(preferredModel);
-    }
-  }
-  for (let i = 0; i < candidates.length && list.length < maxCount; i++) {
-    if (list.indexOf(candidates[i]) === -1) {
-      list.push(candidates[i]);
-    }
-  }
-  return list;
-}
-
-function callGeminiWithAutoModel_(apiKey, preferredModel, prompt, options) {
-  const opts = options || {};
-  const tierMode = normalizeTierMode_(opts.tierMode || 'AUTO');
-  const preferPro = (opts.preferPro === true);
-  const enableSearch = (opts.enableSearch === true);
-
-  const freeApiKey = String(opts.freeApiKey || apiKey || '').trim();
-  const paidApiKey = String(opts.paidApiKey || '').trim();
-  const usePaidFallback = (opts.usePaidFallback === true);
-  const hasSeparatePaidKey = !!(paidApiKey && paidApiKey !== freeApiKey);
-
-  const startedAt = new Date().getTime();
-  const maxBudgetMs = (typeof opts.maxBudgetMs === 'number' && opts.maxBudgetMs > 0)
-    ? opts.maxBudgetMs
-    : 270000;
-
-  let lastError = '';
-  let paidRouteAttempted = false;
-
-  // ====================================================
-  // 規則 3：專案判定需要使用付費模型／聯網功能時，若已設定付費 Key 則優先嘗試
-  // 若無法使用（退訂／無抵用金／權限或異常），無縫退回下方規則 1（免費 Key 流程）
-  // ====================================================
-  const needsPaidCapability = (tierMode === 'PRO' || tierMode === 'AUTO') && (preferPro || enableSearch);
-  if (needsPaidCapability && paidApiKey) {
-    paidRouteAttempted = true;
-    const paidAvailable = getAvailableGeminiModels_(paidApiKey, 'PAID');
-    const paidFlashList = buildTryModelList_(preferredModel, paidAvailable.flash || [], 3, true);
-    const helperFlashModel = paidFlashList.length > 0 ? paidFlashList[0] : '';
-
-    if (preferPro) {
-      const paidProList = buildTryModelList_(preferredModel, paidAvailable.pro || [], 3, false);
-      for (let i = 0; i < paidProList.length; i++) {
-        if ((new Date().getTime() - startedAt) >= maxBudgetMs) {
-          lastError = 'Timeout（付費路線達總耗時保護上限）';
-          break;
-        }
-        const modelName = paidProList[i];
-        const t0 = new Date().getTime();
-        if (enableSearch) {
-          try {
-            const gRes = callGeminiWithGroundingFallback_(paidApiKey, modelName, prompt, helperFlashModel, paidApiKey);
-            return { digest: gRes.digest, usedModel: gRes.usedModel + ' [付費Key]' };
-          } catch (searchErr) {
-            lastError = modelName + ' (付費聯網): ' + summarizeShortError_(searchErr.message);
-            if (isAuthOrKeyInvalidError_(searchErr.message)) {
-              console.log('付費 Key 驗證無效（耗時 ' + Math.round((new Date().getTime() - t0) / 1000) + ' 秒），立即切換回免費 Key 流程。');
-              break;
-            }
-            console.log('付費 Pro 聯網查證失敗，改採該 Pro 模型純 JSON 備援：' + lastError);
-            try {
-              const rawJsonOnly = callSingleGeminiRequest_(paidApiKey, modelName, prompt, true, false);
-              return {
-                digest: extractJsonFromText_(rawJsonOnly),
-                usedModel: modelName + ' (純JSON備援) [付費Key]'
-              };
-            } catch (proErr) {
-              lastError = modelName + ' (付費): ' + summarizeShortError_(proErr.message);
-              console.log('付費模型 ' + modelName + ' 失敗（耗時 ' + Math.round((new Date().getTime() - t0) / 1000) + ' 秒）：' + lastError);
-              if (isAuthOrKeyInvalidError_(proErr.message)) break;
-            }
-          }
-        } else {
-          try {
-            const rawPro = callSingleGeminiRequest_(paidApiKey, modelName, prompt, true, false);
-            return {
-              digest: extractJsonFromText_(rawPro),
-              usedModel: modelName + ' [付費Key]'
-            };
-          } catch (proErr) {
-            lastError = modelName + ' (付費): ' + summarizeShortError_(proErr.message);
-            console.log('付費模型 ' + modelName + ' 失敗（耗時 ' + Math.round((new Date().getTime() - t0) / 1000) + ' 秒）：' + lastError);
-            if (isAuthOrKeyInvalidError_(proErr.message)) break;
-          }
-        }
-      }
-    } else if (enableSearch) {
-      for (let s = 0; s < paidFlashList.length; s++) {
-        if ((new Date().getTime() - startedAt) >= maxBudgetMs) {
-          lastError = 'Timeout（付費聯網達總耗時保護上限）';
-          break;
-        }
-        const sModel = paidFlashList[s];
-        const t0 = new Date().getTime();
-        try {
-          const sfRes = callGeminiWithGroundingFallback_(paidApiKey, sModel, prompt, helperFlashModel, paidApiKey);
-          return { digest: sfRes.digest, usedModel: sfRes.usedModel + ' [付費Key]' };
-        } catch (sfErr) {
-          lastError = sModel + ' (付費Flash聯網): ' + summarizeShortError_(sfErr.message);
-          console.log('付費聯網模型 ' + sModel + ' 失敗（耗時 ' + Math.round((new Date().getTime() - t0) / 1000) + ' 秒）：' + lastError);
-          if (isAuthOrKeyInvalidError_(sfErr.message)) break;
-        }
-      }
-    }
-    console.log('付費 Key 路線無法完成（' + lastError + '），自動退回免費 Key 動態輪巡流程。');
-  }
-
-  // ====================================================
-  // 規則 1：優先使用免費 Key 動態輪巡可用模型（純 JSON，不開聯網）
-  // ====================================================
-  const freeAvailable = getAvailableGeminiModels_(freeApiKey, 'FREE');
-  const freeFlashList = buildTryModelList_(preferredModel, freeAvailable.flash || [], 5, true);
-  let sawRateLimitOr503 = false;
-  let freeLastError = '';
-  let budgetExceeded = false;
-
-  for (let j = 0; j < freeFlashList.length; j++) {
-    if ((new Date().getTime() - startedAt) >= maxBudgetMs) {
-      budgetExceeded = true;
-      freeLastError = 'Timeout（已達 4.5 分鐘執行安全上限，主動結束輪巡交由自動補跑處理）';
-      console.log(freeLastError);
-      break;
-    }
-    const flashModel = freeFlashList[j];
-    const t0 = new Date().getTime();
-    try {
-      const rawFlash = callSingleGeminiRequest_(freeApiKey, flashModel, prompt, true, false);
-      const suffix = paidRouteAttempted ? (' (' + tierMode + '退回免費Key)') : '';
-      return {
-        digest: extractJsonFromText_(rawFlash),
-        usedModel: flashModel + suffix
-      };
-    } catch (flashErr) {
-      freeLastError = flashModel + ': ' + summarizeShortError_(flashErr.message);
-      console.log('免費模型 ' + flashModel + ' 失敗（耗時 ' + Math.round((new Date().getTime() - t0) / 1000) + ' 秒）：' + freeLastError);
-      if (isRateLimitOrUnavailableError_(flashErr.message)) {
-        sawRateLimitOr503 = true;
-      }
-      if (isAuthOrKeyInvalidError_(flashErr.message)) {
-        break;
-      }
-    }
-  }
-
-  lastError = freeLastError || lastError;
-
-  // 僅於遇到 HTTP 429 或 503，且 USE_PAID_FALLBACK=true、已設定不同把付費 Key、
-  // 未超時、且前面未在規則 3 已用付費 Key 失敗時，才改用付費 Key 最多重試 1 次（動態挑可用模型）
-  const hasRemainingBudget = ((new Date().getTime() - startedAt) < maxBudgetMs);
-  if (!budgetExceeded && hasRemainingBudget && sawRateLimitOr503 && usePaidFallback && hasSeparatePaidKey && !paidRouteAttempted) {
-    console.log('免費 Key 遇到 429/503 且已開啟 USE_PAID_FALLBACK，改用付費 Key 進行單次備援重試。');
-    const paidFallbackAvail = getAvailableGeminiModels_(paidApiKey, 'PAID');
-    const paidFallbackCandidates = buildTryModelList_(preferredModel, paidFallbackAvail.flash || [], 3, true);
-    const paidFallbackModel = paidFallbackCandidates.length > 0
-      ? paidFallbackCandidates[0]
-      : ((paidFallbackAvail.pro && paidFallbackAvail.pro.length > 0) ? paidFallbackAvail.pro[0] : 'gemini-flash-latest');
-    try {
-      const rawPaidRetry = callSingleGeminiRequest_(paidApiKey, paidFallbackModel, prompt, true, false, 0);
-      return {
-        digest: extractJsonFromText_(rawPaidRetry),
-        usedModel: paidFallbackModel + ' (429/503付費Key備援)'
-      };
-    } catch (paidRetryErr) {
-      throw new Error('免費 Key 遇 429/503 後以付費 Key 單次備援重試仍失敗（模型：'
-        + paidFallbackModel + '）：' + summarizeShortError_(paidRetryErr.message));
-    }
-  }
-
-  // ====================================================
-  // 規則 2：未設定付費 Key 或未啟用付費備援時，優雅回傳清楚錯誤訊息
-  // ====================================================
-  const fallbackHint = !paidApiKey
-    ? '（未設定付費金鑰 GEMINI_API_KEY_PAID，維持純免費獨立運作）'
-    : (!usePaidFallback ? '（USE_PAID_FALLBACK 未開啟）' : '');
-  throw new Error('免費金鑰所有候選模型皆呼叫失敗（模式：' + tierMode + '）' + fallbackHint + '。最後錯誤：' + lastError);
-}
-
+// Gemini API 雙金鑰分流與動態模型輪巡已獨立至 GeminiClient.gs
 
 function escapeHtml_(str) {
   return String(str || '')
@@ -2619,537 +2193,5 @@ function retryLiteratureDigest() {
   runLiteratureQuizDigest_(false);
 }
 
-// ==========================================
-// 手動匯出 4 大模組紀錄 JSON 歸檔（寄送附件，零新增權限）
-// ==========================================
-function safeParseArchiveJson_(rawVal) {
-  const s = String(rawVal || '').trim();
-  if (!s) return null;
-  try {
-    return JSON.parse(s);
-  } catch (e) {
-    return { raw: s };
-  }
-}
 
-function sanitizeLifeArchiveContent_(rawVal) {
-  const parsed = safeParseArchiveJson_(rawVal);
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || parsed.raw !== undefined) {
-    return parsed;
-  }
-  const cleaned = {};
-  for (const key in parsed) {
-    if (!Object.prototype.hasOwnProperty.call(parsed, key)) continue;
-    if (key === 'quiz') continue;
-    if (key === 'qa_item') {
-      if (isValidLifeQaItem_(parsed.qa_item)) {
-        cleaned.qa_item = parsed.qa_item;
-      }
-      continue;
-    }
-    cleaned[key] = parsed[key];
-  }
-  return cleaned;
-}
-
-function exportArchiveJson() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const cfg = loadBaseConfig_(ss);
-  const nowStr = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd HH:mm:ss');
-  const fileStamp = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyyMMdd_HHmm');
-
-  const knowledgeList = [];
-  const kSheet = ss.getSheetByName('歷史與想法');
-  if (kSheet && kSheet.getLastRow() >= 2) {
-    const kCols = Math.min(13, Math.max(12, kSheet.getLastColumn()));
-    const kRows = kSheet.getRange(2, 1, kSheet.getLastRow() - 1, kCols).getValues();
-    for (let i = 0; i < kRows.length; i++) {
-      const r = kRows[i];
-      if (!r[0] && !r[2]) continue;
-      knowledgeList.push({
-        date: String(r[0] || ''),
-        domain: String(r[1] || ''),
-        title: String(r[2] || ''),
-        userReply: String(r[3] || ''),
-        aiNote: String(r[4] || ''),
-        status: String(r[5] || ''),
-        treeId: String(r[6] || ''),
-        depth: Number(r[7]) || 1,
-        parentNode: String(r[8] || ''),
-        nextOptions: safeParseArchiveJson_(r[9]),
-        branchMode: String(r[10] || ''),
-        treeStatus: String(r[11] || ''),
-        content: kCols >= 13 ? safeParseArchiveJson_(r[12]) : null
-      });
-    }
-  }
-
-  const lifeList = [];
-  const lSheet = ss.getSheetByName('生活原理紀錄');
-  if (lSheet && lSheet.getLastRow() >= 2) {
-    const lCols = Math.min(7, Math.max(6, lSheet.getLastColumn()));
-    const lRows = lSheet.getRange(2, 1, lSheet.getLastRow() - 1, lCols).getValues();
-    for (let i = 0; i < lRows.length; i++) {
-      const r = lRows[i];
-      if (!r[0] && !r[2]) continue;
-      lifeList.push({
-        date: String(r[0] || ''),
-        domain: String(r[1] || ''),
-        title: String(r[2] || ''),
-        userReply: String(r[3] || ''),
-        aiNote: String(r[4] || ''),
-        status: String(r[5] || ''),
-        content: lCols >= 7 ? sanitizeLifeArchiveContent_(r[6]) : null
-      });
-    }
-  }
-
-  const policyList = [];
-  const pSheet = ss.getSheetByName('政策拆解紀錄');
-  if (pSheet && pSheet.getLastRow() >= 2) {
-    const pCols = Math.min(8, Math.max(6, pSheet.getLastColumn()));
-    const pRows = pSheet.getRange(2, 1, pSheet.getLastRow() - 1, pCols).getValues();
-    for (let i = 0; i < pRows.length; i++) {
-      const r = pRows[i];
-      if (!r[0] && !r[2]) continue;
-      policyList.push({
-        date: String(r[0] || ''),
-        topic: String(r[1] || ''),
-        title: String(r[2] || ''),
-        userReply: String(r[3] || ''),
-        aiNote: String(r[4] || ''),
-        status: String(r[5] || ''),
-        stageNote: pCols >= 7 ? String(r[6] || '') : '',
-        content: pCols >= 8 ? safeParseArchiveJson_(r[7]) : null
-      });
-    }
-  }
-
-  const litList = [];
-  const litSheet = ss.getSheetByName('文學賞析紀錄');
-  if (litSheet && litSheet.getLastRow() >= 2) {
-    const litCols = Math.min(14, Math.max(12, litSheet.getLastColumn()));
-    const litRows = litSheet.getRange(2, 1, litSheet.getLastRow() - 1, litCols).getValues();
-    for (let i = 0; i < litRows.length; i++) {
-      const r = litRows[i];
-      if (!r[0] && !r[1]) continue;
-      litList.push({
-        date: String(r[0] || ''),
-        title: String(r[1] || ''),
-        authorMeta: String(r[2] || ''),
-        category: String(r[3] || ''),
-        summary: String(r[4] || ''),
-        spirit: String(r[5] || ''),
-        quote: String(r[6] || ''),
-        similarWorks: String(r[7] || ''),
-        modernObservation: String(r[8] || ''),
-        masteryStatus: String(r[9] || ''),
-        usedQuizTypes: String(r[10] || ''),
-        wrongCount: Number(r[11]) || 0,
-        content: litCols >= 13 ? safeParseArchiveJson_(r[12]) : null,
-        quizBank: litCols >= 14 ? safeParseArchiveJson_(r[13]) : []
-      });
-    }
-  }
-
-  const mapList = [];
-  const mapSheet = ss.getSheetByName('概念演化圖');
-  if (mapSheet && mapSheet.getLastRow() >= 2) {
-    const mRows = mapSheet.getRange(2, 1, mapSheet.getLastRow() - 1, 7).getValues();
-    for (let i = 0; i < mRows.length; i++) {
-      const r = mRows[i];
-      if (!r[0]) continue;
-      mapList.push({
-        treeId: String(r[0] || ''),
-        startDate: String(r[1] || ''),
-        lastUpdated: String(r[2] || ''),
-        domains: String(r[3] || ''),
-        pathText: String(r[4] || ''),
-        status: String(r[5] || ''),
-        chartImageUrl: String(r[6] || '')
-      });
-    }
-  }
-
-  const archivePayload = {
-    schemaVersion: '1.0',
-    exportedAt: nowStr,
-    timezone: 'Asia/Taipei',
-    summary: {
-      knowledgeCount: knowledgeList.length,
-      lifeCount: lifeList.length,
-      policyCount: policyList.length,
-      literatureCount: litList.length,
-      evolutionMapCount: mapList.length
-    },
-    modules: {
-      knowledge: knowledgeList,
-      life: lifeList,
-      policy: policyList,
-      literature: litList
-    },
-    evolutionMaps: mapList
-  };
-
-  const jsonStr = JSON.stringify(archivePayload, null, 2);
-  const fileName = 'daily-brain-archive-' + fileStamp + '.json';
-  const blob = Utilities.newBlob(jsonStr, 'application/json', fileName);
-
-  const summaryText = '已匯出每日腦力輸入系統歸檔 JSON（附件：' + fileName + '）\n\n'
-    + '- 知識演化樹：' + knowledgeList.length + ' 筆\n'
-    + '- 生活原理紀錄：' + lifeList.length + ' 筆\n'
-    + '- 政策拆解紀錄：' + policyList.length + ' 筆\n'
-    + '- 文學賞析紀錄：' + litList.length + ' 筆\n'
-    + '- 概念演化圖：' + mapList.length + ' 條主線\n\n'
-    + '此檔案採標準結構化 JSON 格式，可直接用於備份或日後匯入獨立知識圖鑑網頁應用。';
-
-  MailApp.sendEmail({
-    to: cfg.email,
-    subject: '【每日腦力輸入系統】知識歸檔 JSON 匯出（' + fileStamp + '）',
-    body: summaryText,
-    attachments: [blob]
-  });
-
-  console.log('已將歸檔 JSON 寄送至信箱：' + fileName);
-  try {
-    ss.toast('已匯出歸檔並寄送附件至信箱：' + fileName, '每日腦力輸入系統', 6);
-  } catch (e) {
-    // 非試算表 UI 執行時略過 toast
-  }
-  return archivePayload.summary;
-}
-
-// ==========================================
-// NotebookLM 友善純文字／Markdown 摘要匯出（寄送附件，零新增權限）
-// ==========================================
-function cleanForNotebookLm_(str) {
-  return String(str || '')
-    .replace(/\r\n/g, '\n')
-    .replace(/\r/g, '\n')
-    .replace(/\x60{3}[\s\S]*?\x60{3}/g, '')
-    .replace(/\x60/g, '')
-    .replace(/https?:\/\/\S+/g, '')
-    .replace(/<[^>]+>/g, '')
-    .replace(/[{}[\]]/g, '')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
-function formatNotebookLmDate_(val) {
-  if (!val) return '';
-  if (val instanceof Date) {
-    return Utilities.formatDate(val, 'Asia/Taipei', 'yyyy-MM-dd');
-  }
-  return String(val).trim();
-}
-
-function buildNotebookLmMarkdown_(dataBundle) {
-  const lines = [];
-  lines.push('# 每日腦力輸入系統・知識精華筆記');
-  lines.push('');
-  lines.push('匯出時間：' + dataBundle.exportedAt + '（Asia/Taipei）');
-  lines.push('收錄內容：知識演化樹 ' + dataBundle.knowledge.length + ' 篇、生活原理與答疑 '
-    + dataBundle.life.length + ' 篇、政策演進脈絡 ' + dataBundle.policy.length
-    + ' 篇、世界經典文學賞析 ' + dataBundle.literature.length + ' 篇。');
-  lines.push('');
-  lines.push('---');
-  lines.push('');
-
-  // 一、知識演化樹
-  lines.push('## 一、知識演化樹精選脈絡');
-  lines.push('');
-  if (dataBundle.evolutionMaps.length > 0) {
-    lines.push('### 已累積的知識主線總覽');
-    for (let m = 0; m < dataBundle.evolutionMaps.length; m++) {
-      const mp = dataBundle.evolutionMaps[m];
-      lines.push('- ' + cleanForNotebookLm_(mp.status || mp.treeId) + '（'
-        + cleanForNotebookLm_(mp.domains) + '）：' + cleanForNotebookLm_(mp.pathText));
-    }
-    lines.push('');
-  }
-  for (let i = 0; i < dataBundle.knowledge.length; i++) {
-    const k = dataBundle.knowledge[i];
-    const it = (k.content && k.content.item) ? k.content.item : null;
-    const title = cleanForNotebookLm_((it && it.title) || k.title);
-    if (!title) continue;
-    lines.push('### ' + title);
-    lines.push('日期：' + k.date + '｜領域：' + cleanForNotebookLm_(k.domain)
-      + '｜主線：' + cleanForNotebookLm_(k.treeId) + ' 第 ' + k.depth + ' 層');
-    lines.push('');
-    if (it) {
-      if (it.era) lines.push('時代背景：' + cleanForNotebookLm_(it.era));
-      if (it.cause) lines.push('起因與問題意識：' + cleanForNotebookLm_(it.cause));
-      if (it.process) lines.push('實驗與推演過程：' + cleanForNotebookLm_(it.process));
-      if (it.result) lines.push('關鍵結果與突破：' + cleanForNotebookLm_(it.result));
-      if (it.takeaway) lines.push('承上啟下與當代啟示：' + cleanForNotebookLm_(it.takeaway));
-    }
-    if (k.content && k.content.tree_name) {
-      const concepts = (k.content.core_concepts && k.content.core_concepts.length)
-        ? k.content.core_concepts.join(' → ')
-        : '';
-      lines.push('演化樹結案主題：' + cleanForNotebookLm_(k.content.tree_name)
-        + (concepts ? ('（核心脈絡：' + cleanForNotebookLm_(concepts) + '）') : ''));
-    }
-    lines.push('');
-  }
-
-  // 二、生活原理與答疑
-  lines.push('---');
-  lines.push('');
-  lines.push('## 二、每日生活原理與答疑筆記');
-  lines.push('');
-  for (let l = 0; l < dataBundle.life.length; l++) {
-    const lf = dataBundle.life[l];
-    const content = lf.content;
-    if (content && content.items && content.items.length > 0) {
-      for (let c = 0; c < content.items.length; c++) {
-        const card = content.items[c];
-        if (!card || !card.title) continue;
-        lines.push('### ' + cleanForNotebookLm_(card.title));
-        lines.push('日期：' + lf.date + '｜分類：' + cleanForNotebookLm_(card.tag || '生活常識')
-          + '（' + cleanForNotebookLm_(card.domain || lf.domain) + '）');
-        lines.push('');
-        if (card.core) lines.push('科學原理：' + cleanForNotebookLm_(card.core));
-        if (card.example) lines.push('常見踩雷情境：' + cleanForNotebookLm_(card.example));
-        if (card.action) lines.push('正確做法：' + cleanForNotebookLm_(card.action));
-        if (card.question) lines.push('記憶口訣：' + cleanForNotebookLm_(card.question));
-        lines.push('');
-      }
-      if (content.qa_item && isValidLifeQaItem_(content.qa_item)) {
-        const qa = content.qa_item;
-        const qList = (qa.answered_questions && qa.answered_questions.length > 0)
-          ? qa.answered_questions.join('；')
-          : (qa.question_text || '');
-        lines.push('### 生活答疑：' + cleanForNotebookLm_(qa.title));
-        lines.push('日期：' + lf.date + '｜領域：' + cleanForNotebookLm_(qa.domain || '生活答疑'));
-        if (qList) lines.push('對應提問：' + cleanForNotebookLm_(qList));
-        lines.push('');
-        lines.push('原理解答：' + cleanForNotebookLm_(qa.core));
-        if (qa.action) lines.push('具體建議：' + cleanForNotebookLm_(qa.action));
-        if (qa.question) lines.push('記憶口訣：' + cleanForNotebookLm_(qa.question));
-        lines.push('');
-      }
-    } else if (lf.title) {
-      lines.push('### ' + cleanForNotebookLm_(lf.title));
-      lines.push('日期：' + lf.date + '｜領域：' + cleanForNotebookLm_(lf.domain));
-      lines.push('');
-    }
-  }
-
-  // 三、政策演進脈絡
-  lines.push('---');
-  lines.push('');
-  lines.push('## 三、政策演進因果脈絡');
-  lines.push('');
-  for (let p = 0; p < dataBundle.policy.length; p++) {
-    const pol = dataBundle.policy[p];
-    const pit = (pol.content && pol.content.item) ? pol.content.item : null;
-    const pTitle = cleanForNotebookLm_((pit && pit.title) || pol.title);
-    if (!pTitle) continue;
-    lines.push('### ' + pTitle);
-    lines.push('日期：' + pol.date + '｜議題主軸：' + cleanForNotebookLm_(pol.topic)
-      + (pol.stageNote ? ('｜' + cleanForNotebookLm_(pol.stageNote)) : ''));
-    lines.push('');
-    if (pit) {
-      if (pit.era) lines.push('年代背景：' + cleanForNotebookLm_(pit.era));
-      if (pit.problem) lines.push('當時問題：' + cleanForNotebookLm_(pit.problem));
-      if (pit.approach) lines.push('採用方式：' + cleanForNotebookLm_(pit.approach));
-      if (pit.outcome) lines.push('解決與未解情況：' + cleanForNotebookLm_(pit.outcome));
-      if (pit.next_problem) lines.push('衍生的新問題：' + cleanForNotebookLm_(pit.next_problem));
-      if (pit.next_proposal) lines.push('後續新解法提案：' + cleanForNotebookLm_(pit.next_proposal));
-    }
-    lines.push('');
-  }
-
-  // 四、世界經典文學賞析
-  lines.push('---');
-  lines.push('');
-  lines.push('## 四、世界經典文學賞析');
-  lines.push('');
-  for (let b = 0; b < dataBundle.literature.length; b++) {
-    const bk = dataBundle.literature[b];
-    const bc = bk.content;
-    const bTitle = cleanForNotebookLm_((bc && bc.title) || bk.title);
-    if (!bTitle) continue;
-    lines.push('### 《' + bTitle + '》');
-    lines.push('日期：' + bk.date + '｜作者與年代：' + cleanForNotebookLm_(bk.authorMeta)
-      + '｜文學脈絡：' + cleanForNotebookLm_(bk.category));
-    lines.push('');
-    if (bc && (bc.summaryBackground || bc.summarySituation || bc.summaryTurningPoint)) {
-      lines.push('內容簡介：' + cleanForNotebookLm_(
-        (bc.summaryBackground || '') + '\n' + (bc.summarySituation || '') + '\n' + (bc.summaryTurningPoint || '')
-      ));
-    } else if (bk.summary) {
-      lines.push('內容簡介：' + cleanForNotebookLm_(bk.summary));
-    }
-    const spiritTxt = (bc && bc.spirit) ? bc.spirit : bk.spirit;
-    if (spiritTxt) lines.push('作品精神：' + cleanForNotebookLm_(spiritTxt));
-    if (bc && bc.quote) {
-      lines.push('經典金句：' + cleanForNotebookLm_(bc.quote));
-      if (bc.quoteAnalysis) lines.push('金句賞析：' + cleanForNotebookLm_(bc.quoteAnalysis));
-    } else if (bk.quote) {
-      lines.push('經典金句與賞析：' + cleanForNotebookLm_(bk.quote));
-    }
-    if (bc && bc.similarWorks && bc.similarWorks.length > 0) {
-      const simParts = [];
-      for (let sw = 0; sw < bc.similarWorks.length; sw++) {
-        const sObj = bc.similarWorks[sw];
-        if (!sObj || !sObj.title) continue;
-        simParts.push('《' + cleanForNotebookLm_(sObj.title) + '》（'
-          + cleanForNotebookLm_(sObj.authorAndEra) + '）：' + cleanForNotebookLm_(sObj.comparison));
-      }
-      if (simParts.length > 0) {
-        lines.push('類似作品對照：' + simParts.join('；'));
-      }
-    } else if (bk.similarWorks) {
-      lines.push('類似作品對照：' + cleanForNotebookLm_(bk.similarWorks));
-    }
-    const obsTxt = (bc && bc.modernObservation) ? bc.modernObservation : bk.modernObservation;
-    if (obsTxt) lines.push('當代世界觀察點：' + cleanForNotebookLm_(obsTxt));
-    lines.push('');
-  }
-
-  return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
-}
-
-function exportNotebookLmMarkdown() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const cfg = loadBaseConfig_(ss);
-  const nowStr = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd HH:mm:ss');
-  const fileStamp = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyyMMdd_HHmm');
-
-  const knowledgeList = [];
-  const kSheet = ss.getSheetByName('歷史與想法');
-  if (kSheet && kSheet.getLastRow() >= 2) {
-    const kCols = Math.min(13, Math.max(12, kSheet.getLastColumn()));
-    const kRows = kSheet.getRange(2, 1, kSheet.getLastRow() - 1, kCols).getValues();
-    for (let i = 0; i < kRows.length; i++) {
-      const r = kRows[i];
-      if (!r[0] && !r[2]) continue;
-      knowledgeList.push({
-        date: formatNotebookLmDate_(r[0]),
-        domain: String(r[1] || ''),
-        title: String(r[2] || ''),
-        treeId: String(r[6] || ''),
-        depth: Number(r[7]) || 1,
-        content: kCols >= 13 ? safeParseArchiveJson_(r[12]) : null
-      });
-    }
-  }
-
-  const lifeList = [];
-  const lSheet = ss.getSheetByName('生活原理紀錄');
-  if (lSheet && lSheet.getLastRow() >= 2) {
-    const lCols = Math.min(7, Math.max(6, lSheet.getLastColumn()));
-    const lRows = lSheet.getRange(2, 1, lSheet.getLastRow() - 1, lCols).getValues();
-    for (let i = 0; i < lRows.length; i++) {
-      const r = lRows[i];
-      if (!r[0] && !r[2]) continue;
-      lifeList.push({
-        date: formatNotebookLmDate_(r[0]),
-        domain: String(r[1] || ''),
-        title: String(r[2] || ''),
-        content: lCols >= 7 ? sanitizeLifeArchiveContent_(r[6]) : null
-      });
-    }
-  }
-
-  const policyList = [];
-  const pSheet = ss.getSheetByName('政策拆解紀錄');
-  if (pSheet && pSheet.getLastRow() >= 2) {
-    const pCols = Math.min(8, Math.max(6, pSheet.getLastColumn()));
-    const pRows = pSheet.getRange(2, 1, pSheet.getLastRow() - 1, pCols).getValues();
-    for (let i = 0; i < pRows.length; i++) {
-      const r = pRows[i];
-      if (!r[0] && !r[2]) continue;
-      policyList.push({
-        date: formatNotebookLmDate_(r[0]),
-        topic: String(r[1] || ''),
-        title: String(r[2] || ''),
-        stageNote: pCols >= 7 ? String(r[6] || '') : '',
-        content: pCols >= 8 ? safeParseArchiveJson_(r[7]) : null
-      });
-    }
-  }
-
-  const litList = [];
-  const litSheet = ss.getSheetByName('文學賞析紀錄');
-  if (litSheet && litSheet.getLastRow() >= 2) {
-    const litCols = Math.min(13, Math.max(12, litSheet.getLastColumn()));
-    const litRows = litSheet.getRange(2, 1, litSheet.getLastRow() - 1, litCols).getValues();
-    for (let i = 0; i < litRows.length; i++) {
-      const r = litRows[i];
-      if (!r[0] && !r[1]) continue;
-      litList.push({
-        date: formatNotebookLmDate_(r[0]),
-        title: String(r[1] || ''),
-        authorMeta: String(r[2] || ''),
-        category: String(r[3] || ''),
-        summary: String(r[4] || ''),
-        spirit: String(r[5] || ''),
-        quote: String(r[6] || ''),
-        similarWorks: String(r[7] || ''),
-        modernObservation: String(r[8] || ''),
-        content: litCols >= 13 ? safeParseArchiveJson_(r[12]) : null
-      });
-    }
-  }
-
-  const mapList = [];
-  const mapSheet = ss.getSheetByName('概念演化圖');
-  if (mapSheet && mapSheet.getLastRow() >= 2) {
-    const mRows = mapSheet.getRange(2, 1, mapSheet.getLastRow() - 1, 6).getValues();
-    for (let i = 0; i < mRows.length; i++) {
-      const r = mRows[i];
-      if (!r[0]) continue;
-      mapList.push({
-        treeId: String(r[0] || ''),
-        domains: String(r[3] || ''),
-        pathText: String(r[4] || ''),
-        status: String(r[5] || '')
-      });
-    }
-  }
-
-  const mdContent = buildNotebookLmMarkdown_({
-    exportedAt: nowStr,
-    knowledge: knowledgeList,
-    life: lifeList,
-    policy: policyList,
-    literature: litList,
-    evolutionMaps: mapList
-  });
-
-  const fileName = 'daily-brain-notebooklm-' + fileStamp + '.md';
-  const blob = Utilities.newBlob(mdContent, 'text/markdown', fileName);
-
-  const mailBody = '已匯出適合上傳 NotebookLM 製作通勤語音摘要的乾淨 Markdown 檔案（附件：' + fileName + '）。\n\n'
-    + '本次已自動過濾 JSON 標籤、程式符號、隨堂考題庫與你的個人回信筆記，僅保留乾淨的知識正文：\n'
-    + '- 知識演化樹：' + knowledgeList.length + ' 篇（含 ' + mapList.length + ' 條概念脈絡）\n'
-    + '- 生活原理與答疑：' + lifeList.length + ' 篇\n'
-    + '- 政策演進脈絡：' + policyList.length + ' 篇\n'
-    + '- 世界經典文學賞析：' + litList.length + ' 篇\n\n'
-    + '下載附件後直接拖曳至 NotebookLM 即可產生 Audio Overview 語音導覽！';
-
-  MailApp.sendEmail({
-    to: cfg.email,
-    subject: '【每日腦力輸入系統】NotebookLM 知識摘要匯出（' + fileStamp + '）',
-    body: mailBody,
-    attachments: [blob]
-  });
-
-  console.log('已將 NotebookLM 友善摘要寄送至信箱：' + fileName);
-  try {
-    ss.toast('已匯出 NotebookLM 摘要並寄送至信箱：' + fileName, '每日腦力輸入系統', 6);
-  } catch (e) {
-    // 非試算表 UI 執行時略過 toast
-  }
-  return {
-    fileName: fileName,
-    knowledgeCount: knowledgeList.length,
-    lifeCount: lifeList.length,
-    policyCount: policyList.length,
-    literatureCount: litList.length
-  };
-}
-
+// JSON 歸檔與 NotebookLM 友善摘要匯出已獨立至 Export.gs

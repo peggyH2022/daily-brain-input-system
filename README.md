@@ -43,7 +43,9 @@
 
 | 檔案 | 說明 |
 | --- | --- |
-| [程式碼.gs](程式碼.gs) | 核心主程式（三大模組、雙模式分工輪巡、概念圖防破圖、自動補跑、JSON 與 NotebookLM 匯出） |
+| [程式碼.gs](程式碼.gs) | 核心主流程（初始化、選單、排程入口、知識演化樹／生活原理／政策演進三大模組、概念圖防破圖與自動補跑） |
+| [GeminiClient.gs](GeminiClient.gs) | Gemini API 雙金鑰分流引擎（免費／付費動態輪巡、快取、聯網查證、429/503 單次付費備援與防逾時保護） |
+| [Export.gs](Export.gs) | 共用歸檔讀取器、結構化 JSON 備份與 NotebookLM 友善 Markdown 摘要匯出 |
 | [Literature.gs](Literature.gs) | 文學賞析與隨堂考模組 |
 | [WebApp.gs](WebApp.gs) | 獨立互動網頁、隱藏分頁場次管理與生活疑問隨手記入口 |
 | [appsscript.json](appsscript.json) | 執行環境與 4 項最小 OAuth 權限清單 |
