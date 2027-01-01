@@ -1130,7 +1130,506 @@ function normalizeLifeDigest_(digest) {
   };
 }
 
+function normalizeLifeText_(text) {
+  let s = String(text || '').trim().toLowerCase();
+  if (!s) return '';
+  const rawStripped = s.replace(/[\s\u3000\u0021-\u002f\u003a-\u0040\u005b-\u0060\u007b-\u007e\uff00-\uffef\u3001-\u303f\u2010-\u2027\u2030-\u205e×÷·•—–…「」『』【】《》〈〉（）()\[\]]+/g, '');
+  s = s.replace(/^(?:每日常識|生活常識|生活小技巧|小技巧|冷知識)\s*[:：\-—｜|]?\s*/g, '');
+  const stopWords = [
+    '為什麼', '為何', '怎麼辦', '怎麼', '如何', '原來', '其實',
+    '竟然', '居然', '千萬別', '不要再', '小技巧', '冷知識',
+    '每日常識', '生活小技巧', '生活常識', '原理', '秘密', '真相',
+    '的', '了', '嗎', '呢', '吧', '啊', '呀'
+  ];
+  for (let i = 0; i < stopWords.length; i++) {
+    s = s.split(stopWords[i]).join('');
+  }
+  s = s.replace(/[\s\u3000\u0021-\u002f\u003a-\u0040\u005b-\u0060\u007b-\u007e\uff00-\uffef\u3001-\u303f\u2010-\u2027\u2030-\u205e×÷·•—–…「」『』【】《》〈〉（）()\[\]]+/g, '');
+  return s || rawStripped;
+}
+
+function extractLifeKeywords_(item, includeDomain) {
+  const keywords = [];
+  const seen = {};
+  function pushKw(raw) {
+    const clean = String(raw || '').trim();
+    if (!clean) return;
+    const norm = normalizeLifeText_(clean);
+    if (norm.length < 2 || seen[norm]) return;
+    seen[norm] = true;
+    keywords.push(clean.length > 14 ? clean.slice(0, 14) : clean);
+  }
+
+  if (!item) return keywords;
+
+  if (includeDomain) {
+    const dom = String(item.domain || '').trim();
+    if (dom && dom.indexOf('答疑') === -1 && dom !== '綜合') {
+      pushKw(dom);
+    }
+  }
+
+  const title = String(item.title || '').trim();
+  if (title) {
+    const titleParts = title.split(/[：:｜|、，,。！？!?（）()「」『』\s]+/);
+    for (let i = 0; i < titleParts.length && keywords.length < 4; i++) {
+      pushKw(titleParts[i]);
+    }
+  }
+
+  const core = String(item.core || '').trim();
+  if (core && keywords.length < 4) {
+    const quotedRe = /[「『]([^「」『』]{2,12})[」』]/g;
+    let m = null;
+    while ((m = quotedRe.exec(core)) !== null && keywords.length < 4) {
+      pushKw(m[1]);
+    }
+  }
+
+  return keywords;
+}
+
+function buildCharBigrams_(normText) {
+  const map = {};
+  let count = 0;
+  const s = String(normText || '');
+  if (!s) return { map: map, count: 0 };
+  if (s.length === 1) {
+    map[s] = true;
+    return { map: map, count: 1 };
+  }
+  for (let i = 0; i < s.length - 1; i++) {
+    const bg = s.slice(i, i + 2);
+    if (!map[bg]) {
+      map[bg] = true;
+      count++;
+    }
+  }
+  return { map: map, count: count };
+}
+
+function calcBigramOverlap_(normA, normB) {
+  if (!normA || !normB) return 0;
+  const a = buildCharBigrams_(normA);
+  const b = buildCharBigrams_(normB);
+  if (a.count === 0 || b.count === 0) return 0;
+  let inter = 0;
+  for (const k in a.map) {
+    if (Object.prototype.hasOwnProperty.call(a.map, k) && b.map[k]) {
+      inter++;
+    }
+  }
+  return (2 * inter) / (a.count + b.count);
+}
+
+function calcKeywordOverlap_(kwListA, kwListB) {
+  const mapA = {};
+  let countA = 0;
+  for (let i = 0; i < kwListA.length; i++) {
+    const n = normalizeLifeText_(kwListA[i]);
+    if (n.length >= 2 && !mapA[n]) {
+      mapA[n] = true;
+      countA++;
+    }
+  }
+  const mapB = {};
+  let countB = 0;
+  for (let j = 0; j < kwListB.length; j++) {
+    const n = normalizeLifeText_(kwListB[j]);
+    if (n.length >= 2 && !mapB[n]) {
+      mapB[n] = true;
+      countB++;
+    }
+  }
+  if (countA < 2 || countB < 2) return 0;
+  let inter = 0;
+  for (const k in mapA) {
+    if (Object.prototype.hasOwnProperty.call(mapA, k) && mapB[k]) {
+      inter++;
+    }
+  }
+  return (2 * inter) / (countA + countB);
+}
+
+function formatLifeDedupListForPrompt_(entries, maxChars) {
+  if (!entries || entries.length === 0) return '無';
+  const charBudget = maxChars || 1900;
+  const recentDetailedLimit = 180;
+  const parts = [];
+  let usedChars = 0;
+
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    const cleanTitle = String(e.title || '').trim();
+    if (!cleanTitle) continue;
+    const shortTitle = cleanTitle.length > 26 ? cleanTitle.slice(0, 26) : cleanTitle;
+    let token = shortTitle;
+
+    if (i < recentDetailedLimit && e.promptKeywords && e.promptKeywords.length > 0) {
+      const kwSlice = [];
+      for (let k = 0; k < e.promptKeywords.length && kwSlice.length < 2; k++) {
+        if (shortTitle.indexOf(e.promptKeywords[k]) === -1) {
+          kwSlice.push(e.promptKeywords[k]);
+        }
+      }
+      if (kwSlice.length > 0) {
+        const detailed = shortTitle + '（' + kwSlice.join('、') + '）';
+        if (usedChars + detailed.length + 2 <= charBudget) {
+          token = detailed;
+        }
+      }
+    }
+
+    const sepLen = parts.length > 0 ? 1 : 0;
+    if (usedChars + sepLen + token.length > charBudget) {
+      const coreShort = cleanTitle.split(/[：:｜|（(]/)[0].trim();
+      const fallbackToken = coreShort.length > 14 ? coreShort.slice(0, 14) : coreShort;
+      if (fallbackToken && (usedChars + sepLen + fallbackToken.length <= charBudget)) {
+        parts.push(fallbackToken);
+        usedChars += sepLen + fallbackToken.length;
+      }
+      if (usedChars >= charBudget - 12) {
+        break;
+      }
+      continue;
+    }
+
+    parts.push(token);
+    usedChars += sepLen + token.length;
+  }
+
+  return parts.length > 0 ? parts.join('、') : '無';
+}
+
+function collectLifeDedupHistory_(lifeSheet) {
+  const commonSenseEntries = [];
+  const lifeHackEntries = [];
+  const seenCommon = {};
+  const seenHack = {};
+
+  function addDedupEntry(targetList, seenMap, rawItem) {
+    if (!rawItem) return;
+    const title = String(rawItem.title || '').trim();
+    if (!title) return;
+    const normTitle = normalizeLifeText_(title);
+    if (!normTitle || seenMap[normTitle]) return;
+    seenMap[normTitle] = true;
+    targetList.push({
+      title: title,
+      domain: String(rawItem.domain || '').trim(),
+      keywords: extractLifeKeywords_(rawItem, false),
+      promptKeywords: extractLifeKeywords_(rawItem, true),
+      normTitle: normTitle
+    });
+  }
+
+  if (lifeSheet && lifeSheet.getLastRow() >= 2) {
+    const lastRow = lifeSheet.getLastRow();
+    const numCols = Math.min(7, Math.max(3, lifeSheet.getLastColumn()));
+    const rows = lifeSheet.getRange(2, 1, lastRow - 1, numCols).getValues();
+
+    for (let r = rows.length - 1; r >= 0; r--) {
+      let parsedFromJson = false;
+      const rawJson = (numCols >= 7) ? String(rows[r][6] || '').trim() : '';
+
+      if (rawJson) {
+        try {
+          const obj = JSON.parse(rawJson);
+          if (obj && obj.items && obj.items.length > 0) {
+            parsedFromJson = true;
+            for (let i = 0; i < obj.items.length; i++) {
+              const it = obj.items[i];
+              if (!it) continue;
+              const tagStr = String(it.tag || '').trim();
+              if (tagStr === '生活答疑' || tagStr.indexOf('答疑') !== -1) {
+                continue;
+              }
+              if (tagStr === '生活小技巧' || tagStr.indexOf('技巧') !== -1) {
+                addDedupEntry(lifeHackEntries, seenHack, it);
+              } else if (tagStr === '每日常識' || tagStr.indexOf('常識') !== -1) {
+                addDedupEntry(commonSenseEntries, seenCommon, it);
+              } else if (i === 1) {
+                addDedupEntry(lifeHackEntries, seenHack, it);
+              } else {
+                addDedupEntry(commonSenseEntries, seenCommon, it);
+              }
+            }
+          }
+        } catch (e) {
+          parsedFromJson = false;
+        }
+      }
+
+      if (!parsedFromJson) {
+        const rDomains = String(rows[r][1] || '').split(' / ');
+        const rTitles = String(rows[r][2] || '').split(' | ');
+        for (let k = 0; k < rTitles.length && k < 2; k++) {
+          const tVal = String(rTitles[k] || '').trim();
+          const dVal = String(rDomains[k] || rDomains[0] || '').trim();
+          if (!tVal || dVal.indexOf('答疑') !== -1) continue;
+          const fallbackItem = { title: tVal, domain: dVal, core: '' };
+          if (k === 1) {
+            addDedupEntry(lifeHackEntries, seenHack, fallbackItem);
+          } else {
+            addDedupEntry(commonSenseEntries, seenCommon, fallbackItem);
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    commonSenseEntries: commonSenseEntries,
+    lifeHackEntries: lifeHackEntries,
+    commonSensePromptText: formatLifeDedupListForPrompt_(commonSenseEntries, 1900),
+    lifeHackPromptText: formatLifeDedupListForPrompt_(lifeHackEntries, 1900)
+  };
+}
+
+function isLifeTopicDuplicate_(candidateItem, existingEntries, ignoreTitle) {
+  const candTitle = String(candidateItem && candidateItem.title || '').trim();
+  const normCand = normalizeLifeText_(candTitle);
+  if (!normCand || !existingEntries || existingEntries.length === 0) {
+    return { isDuplicate: false, matchedTitle: '', reason: '' };
+  }
+
+  const normIgnore = ignoreTitle ? normalizeLifeText_(ignoreTitle) : '';
+  const candKeywords = extractLifeKeywords_(candidateItem, false);
+
+  for (let i = 0; i < existingEntries.length; i++) {
+    const exist = existingEntries[i];
+    if (!exist) continue;
+    const existTitle = String(exist.title || '').trim();
+    const normExist = exist.normTitle || normalizeLifeText_(existTitle);
+    if (!normExist) continue;
+    if (normIgnore && normExist === normIgnore) continue;
+
+    if (normCand === normExist) {
+      return {
+        isDuplicate: true,
+        matchedTitle: existTitle,
+        reason: '正規化標題完全相同'
+      };
+    }
+
+    const shorter = (normCand.length <= normExist.length) ? normCand : normExist;
+    const longer = (normCand.length <= normExist.length) ? normExist : normCand;
+    if (shorter.length >= 4 && longer.indexOf(shorter) !== -1) {
+      return {
+        isDuplicate: true,
+        matchedTitle: existTitle,
+        reason: '標題包含重複（長度 >= 4 字）'
+      };
+    }
+
+    const bigramOverlap = calcBigramOverlap_(normCand, normExist);
+    if (bigramOverlap >= 0.6) {
+      return {
+        isDuplicate: true,
+        matchedTitle: existTitle,
+        reason: '標題字元二元組重疊率過高 (' + bigramOverlap.toFixed(2) + ')'
+      };
+    }
+
+    const kwOverlap = calcKeywordOverlap_(candKeywords, exist.keywords || []);
+    if (kwOverlap >= 0.6) {
+      return {
+        isDuplicate: true,
+        matchedTitle: existTitle,
+        reason: '關鍵詞重疊率過高 (' + kwOverlap.toFixed(2) + ')'
+      };
+    }
+  }
+
+  return { isDuplicate: false, matchedTitle: '', reason: '' };
+}
+
+function isValidSingleLifeItem_(item, expectedTag) {
+  if (!item || typeof item !== 'object') return false;
+  const title = String(item.title || '').trim();
+  const core = String(item.core || '').trim();
+  const example = String(item.example || '').trim();
+  const action = String(item.action || '').trim();
+  const question = String(item.question || '').trim();
+  if (!title || !core || !example || !action || !question) {
+    return false;
+  }
+  item.tag = expectedTag;
+  item.domain = String(item.domain || '').trim() || expectedTag;
+  item.title = title;
+  item.core = core;
+  item.example = example;
+  item.action = action;
+  item.question = question;
+  return true;
+}
+
+function buildSingleLifeCardPrompt_(cardKind, wordLimit, dedupHistory, collidedTitles, peerItem) {
+  const isHack = (cardKind === 'life_hack');
+  const expectedTag = isHack ? '生活小技巧' : '每日常識';
+  const lifeLimit = Math.max(360, Math.round(wordLimit * 1.6));
+  const avoidText = isHack
+    ? ((dedupHistory && dedupHistory.lifeHackPromptText) || '無')
+    : ((dedupHistory && dedupHistory.commonSensePromptText) || '無');
+
+  const collidedText = (collidedTitles && collidedTitles.length > 0)
+    ? collidedTitles.join('、')
+    : '無';
+  const peerText = (peerItem && peerItem.title)
+    ? ('\n【今日另一則卡片主題（請避開相同原理與領域）】：' + String(peerItem.title).trim() + '\n')
+    : '';
+
+  const roleDesc = isHack
+    ? '挑選一個日常極為實用的解決技巧（如衣物清潔、居家收納、廚房物理、蔬果保存、工具妙用、除臭除濕等）。\n'
+      + '- core：說明這個技巧背後的科學／物理／化學原理。\n'
+      + '- example：寫出 1～2 個一般人容易做錯導致失敗的地雷。\n'
+      + '- action：寫出「具體該怎麼做」的 2～3 個清楚步驟。\n'
+      + '- question：給一句好記的「實作口訣」。'
+    : '挑選一個「多數人常搞錯或只知其然、不知其所以然」的生活常識（如物理、生理、食品科學、居家清潔、家電原理、資訊安全等）。\n'
+      + '- core：解釋背後的科學或運作原理。\n'
+      + '- example：列出 2～3 個日常生活最常見的踩雷情境或誤區。\n'
+      + '- action：明確寫出「遇到這種狀況時，具體該怎麼做才正確」（2～3 個可直接執行的正確做法）。\n'
+      + '- question：給一句好記的「判斷原則／口訣」。';
+
+  return '你是一位擅長把科學原理轉化成生活實戰的知識編輯，請使用繁體中文（台灣用語），嚴禁標題黨或未經證實的偏方。\n\n'
+    + '【單則補抽任務】：原本生成的「' + expectedTag + '」與歷史主題撞題，請重新挑選一個**全新主題與全新領域**，僅產出這 1 則完整卡片（字數約 ' + lifeLimit + ' 字）：\n'
+    + roleDesc + '\n\n'
+    + '【剛剛撞題的標題（嚴禁再選相同主題或同一核心原理）】：' + collidedText + '\n'
+    + peerText
+    + '【已出過的' + expectedTag + '清單（嚴禁重複，即使換個說法或場景只要核心原理相同也算重複）】：' + avoidText + '\n\n'
+    + '請嚴格回傳單一 JSON 物件（不要包陣列、不要加上多餘解說）：\n'
+    + '{\n'
+    + '  "tag": "' + expectedTag + '",\n'
+    + '  "domain": "具體領域名稱",\n'
+    + '  "title": "簡潔有力的全新標題",\n'
+    + '  "core": "科學原理解說",\n'
+    + '  "example": "常見踩雷或錯誤做法",\n'
+    + '  "action": "具體操作步驟",\n'
+    + '  "question": "判斷原則或實作口訣"\n'
+    + '}';
+}
+
+function redrawLifeCardIfDuplicate_(cfg, cardKind, currentItem, dedupHistory, peerItem, ignoreTitle, startedAtMs, maxTotalBudgetMs) {
+  const isHack = (cardKind === 'life_hack');
+  const expectedTag = isHack ? '生活小技巧' : '每日常識';
+  const baseEntries = isHack
+    ? ((dedupHistory && dedupHistory.lifeHackEntries) || [])
+    : ((dedupHistory && dedupHistory.commonSenseEntries) || []);
+
+  const checkEntries = [];
+  for (let i = 0; i < baseEntries.length; i++) {
+    checkEntries.push(baseEntries[i]);
+  }
+  if (isHack && peerItem && String(peerItem.title || '').trim()) {
+    checkEntries.push({
+      title: String(peerItem.title).trim(),
+      domain: String(peerItem.domain || '').trim(),
+      keywords: extractLifeKeywords_(peerItem, false),
+      normTitle: normalizeLifeText_(peerItem.title)
+    });
+  }
+
+  const initialCheck = isLifeTopicDuplicate_(currentItem, checkEntries, ignoreTitle);
+  if (!initialCheck.isDuplicate) {
+    return { item: currentItem, redrawn: false, attempts: 0, usedModel: '', warning: '' };
+  }
+
+  Logger.log('[生活原理去重] 偵測到「' + expectedTag + '」撞題：新標題「' + currentItem.title
+    + '」命中「' + initialCheck.matchedTitle + '」（原因：' + initialCheck.reason + '），啟動單則補抽。');
+
+  const maxRedrawAttempts = 2;
+  const collidedTitles = [String(currentItem.title || '').trim()];
+  checkEntries.push({
+    title: String(currentItem.title || '').trim(),
+    domain: String(currentItem.domain || '').trim(),
+    keywords: extractLifeKeywords_(currentItem, false),
+    normTitle: normalizeLifeText_(currentItem.title)
+  });
+
+  const budgetLimit = maxTotalBudgetMs || 270000;
+  let lastWarning = '';
+
+  for (let attempt = 1; attempt <= maxRedrawAttempts; attempt++) {
+    const elapsedMs = new Date().getTime() - startedAtMs;
+    const remainingMs = budgetLimit - elapsedMs;
+    if (remainingMs < 20000) {
+      lastWarning = '剩餘安全執行時間不足（' + Math.max(0, Math.round(remainingMs / 1000)) + ' 秒），停止「' + expectedTag + '」補抽並保留原有效卡片。';
+      Logger.log('[生活原理去重警告] ' + lastWarning);
+      break;
+    }
+
+    const singlePrompt = buildSingleLifeCardPrompt_(cardKind, cfg.wordLimit, dedupHistory, collidedTitles, peerItem);
+    try {
+      const redrawRes = callGeminiWithAutoModel_(cfg.freeApiKey, cfg.preferredModel, singlePrompt, {
+        tierMode: cfg.tierMode,
+        preferPro: false,
+        enableSearch: (cfg.tierMode !== 'FREE'),
+        paidApiKey: cfg.paidApiKey,
+        usePaidFallback: cfg.usePaidFallback,
+        maxBudgetMs: remainingMs
+      });
+
+      const rawDigest = redrawRes && redrawRes.digest ? redrawRes.digest : null;
+      let candidate = null;
+      if (rawDigest && typeof rawDigest === 'object') {
+        if (rawDigest.title) {
+          candidate = rawDigest;
+        } else if (rawDigest.item && typeof rawDigest.item === 'object') {
+          candidate = rawDigest.item;
+        } else if (rawDigest.items && rawDigest.items.length > 0) {
+          candidate = rawDigest.items[0];
+        }
+      }
+
+      if (!isValidSingleLifeItem_(candidate, expectedTag)) {
+        lastWarning = '「' + expectedTag + '」第 ' + attempt + ' 次補抽回傳缺少核心欄位。';
+        Logger.log('[生活原理去重警告] ' + lastWarning);
+        continue;
+      }
+
+      const recheck = isLifeTopicDuplicate_(candidate, checkEntries, ignoreTitle);
+      if (!recheck.isDuplicate) {
+        Logger.log('[生活原理去重] 「' + expectedTag + '」第 ' + attempt + ' 次補抽成功，已替換為新主題：「' + candidate.title + '」');
+        return {
+          item: candidate,
+          redrawn: true,
+          attempts: attempt,
+          usedModel: redrawRes.usedModel || '',
+          warning: ''
+        };
+      }
+
+      lastWarning = '「' + expectedTag + '」第 ' + attempt + ' 次補抽標題「' + candidate.title
+        + '」仍與「' + recheck.matchedTitle + '」撞題（' + recheck.reason + '）。';
+      Logger.log('[生活原理去重警告] ' + lastWarning);
+      collidedTitles.push(candidate.title);
+      checkEntries.push({
+        title: candidate.title,
+        domain: candidate.domain,
+        keywords: extractLifeKeywords_(candidate, false),
+        normTitle: normalizeLifeText_(candidate.title)
+      });
+    } catch (err) {
+      lastWarning = '「' + expectedTag + '」第 ' + attempt + ' 次補抽呼叫失敗：'
+        + (typeof sanitizeErrorText_ === 'function' ? sanitizeErrorText_(err.message) : String(err.message || err));
+      Logger.log('[生活原理去重警告] ' + lastWarning);
+    }
+  }
+
+  Logger.log('[生活原理去重警告] 「' + expectedTag + '」已達補抽上限（最多 ' + maxRedrawAttempts
+    + ' 次）或無法完成補抽，保留原有有效內容「' + currentItem.title + '」繼續流程。');
+  return {
+    item: currentItem,
+    redrawn: false,
+    attempts: maxRedrawAttempts,
+    usedModel: '',
+    warning: lastWarning
+  };
+}
+
 function runLifeDigest_(isTest) {
+  const digestStartedAt = new Date().getTime();
+  const maxTotalBudgetMs = 270000;
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const cfg = loadBaseConfig_(ss);
   const lifeSheet = getOrCreateLifeLogSheet_(ss);
@@ -1181,6 +1680,7 @@ function runLifeDigest_(isTest) {
   }
 
   const quizHistory = pickPastQuizTarget_(lifeSheet, masteredTitles, 3);
+  const dedupHistory = collectLifeDedupHistory_(lifeSheet);
 
   const prompt = buildLifePrompt_(
     cfg.wordLimit,
@@ -1188,7 +1688,8 @@ function runLifeDigest_(isTest) {
     quizHistory.quizTarget,
     reinforceTarget,
     questionPool,
-    pickedIdx
+    pickedIdx,
+    dedupHistory
   );
 
   const result = callGeminiWithAutoModel_(cfg.freeApiKey, cfg.preferredModel, prompt, {
@@ -1196,7 +1697,8 @@ function runLifeDigest_(isTest) {
     preferPro: (pickedIdx !== -1),
     enableSearch: true,
     paidApiKey: cfg.paidApiKey,
-    usePaidFallback: cfg.usePaidFallback
+    usePaidFallback: cfg.usePaidFallback,
+    maxBudgetMs: maxTotalBudgetMs
   });
   const digest = result.digest;
   const usedModel = result.usedModel;
@@ -1207,6 +1709,54 @@ function runLifeDigest_(isTest) {
   const hasValidQa = normalizedLife.hasValidQa;
   if (!normalizedLife.items || normalizedLife.items.length === 0 || !String(normalizedLife.items[0].title || '').trim()) {
     throw new Error('生活原理 JSON 格式異常（缺少有效生活常識或技巧卡片）');
+  }
+
+  // 第二層與第三層：生成後重複比對與單則補抽（僅替換撞題卡片，保留另一則與 qa_item）
+  let commonIdx = -1;
+  let hackIdx = -1;
+  for (let idx = 0; idx < normalizedLife.items.length; idx++) {
+    const tStr = String(normalizedLife.items[idx].tag || '').trim();
+    if (hackIdx === -1 && (tStr === '生活小技巧' || tStr.indexOf('技巧') !== -1)) {
+      hackIdx = idx;
+    } else if (commonIdx === -1) {
+      commonIdx = idx;
+    }
+  }
+  if (commonIdx === -1 && normalizedLife.items.length >= 1) commonIdx = 0;
+  if (hackIdx === -1 && normalizedLife.items.length >= 2) hackIdx = (commonIdx === 0 ? 1 : 0);
+
+  if (commonIdx !== -1 && normalizedLife.items[commonIdx]) {
+    const reinforceIgnore = (reinforceTarget && reinforceTarget.title) ? String(reinforceTarget.title).trim() : '';
+    const commonRedraw = redrawLifeCardIfDuplicate_(
+      cfg,
+      'common_sense',
+      normalizedLife.items[commonIdx],
+      dedupHistory,
+      null,
+      reinforceIgnore,
+      digestStartedAt,
+      maxTotalBudgetMs
+    );
+    if (commonRedraw.redrawn && commonRedraw.item) {
+      normalizedLife.items[commonIdx] = commonRedraw.item;
+    }
+  }
+
+  if (hackIdx !== -1 && normalizedLife.items[hackIdx]) {
+    const peerCommonItem = (commonIdx !== -1 && normalizedLife.items[commonIdx]) ? normalizedLife.items[commonIdx] : null;
+    const hackRedraw = redrawLifeCardIfDuplicate_(
+      cfg,
+      'life_hack',
+      normalizedLife.items[hackIdx],
+      dedupHistory,
+      peerCommonItem,
+      '',
+      digestStartedAt,
+      maxTotalBudgetMs
+    );
+    if (hackRedraw.redrawn && hackRedraw.item) {
+      normalizedLife.items[hackIdx] = hackRedraw.item;
+    }
   }
 
   const plainLines = [];
@@ -1770,10 +2320,10 @@ function buildEvolutionKnowledgePrompt_(
 
 
 
-function buildLifePrompt_(wordLimit, recentTitles, quizTarget, reinforceTarget, questionPool, pickedIdx) {
+function buildLifePrompt_(wordLimit, recentTitles, quizTarget, reinforceTarget, questionPool, pickedIdx, dedupHistory) {
   const lifeLimit = Math.max(360, Math.round(wordLimit * 1.6));
 
-  let card1Note = '挑選一個「多數人常搞錯或只知其然、不知其所以然」的生活常識（例如家電物理、居家化學、飲食保存、人體機制、消費或安全常識等，避開近期重複主題）。';
+  let card1Note = '挑選一個「多數人常搞錯或只知其然、不知其所以然」的生活常識（例如家電物理、居家化學、飲食保存、人體機制、消費或安全常識等，避開下方歷史避重清單）。';
   if (reinforceTarget && reinforceTarget.title) {
     card1Note = '使用者昨天在生活測驗複習「' + reinforceTarget.title + '」時答錯或選了沒印象。請以這個核心原理為主軸，換一個**全新的生活場景**重新講解一次。';
   }
@@ -1809,6 +2359,17 @@ function buildLifePrompt_(wordLimit, recentTitles, quizTarget, reinforceTarget, 
     quizSection = '【生活應用複習測驗】：目前尚無歷史題庫，quiz 欄位請回傳 null。';
   }
 
+  const fallbackRecent = (recentTitles && recentTitles.length > 0) ? recentTitles.join('、') : '無';
+  const avoidCommonText = (dedupHistory && dedupHistory.commonSensePromptText) ? dedupHistory.commonSensePromptText : fallbackRecent;
+  const avoidHackText = (dedupHistory && dedupHistory.lifeHackPromptText) ? dedupHistory.lifeHackPromptText : fallbackRecent;
+
+  const dedupSection = '【歷史避重規則（務必嚴格遵守）】：\n'
+    + '- 「每日常識」與「生活小技巧」兩者皆不得與下方各自歷史清單重複。\n'
+    + '- 即使換個說法或生活場景，只要背後是**同一個核心原理**也算重複，請主動改找完全不同的主題與領域（例如物理、生理、食品科學、居家清潔、家電原理、資訊安全等）。\n'
+    + '- 本次產出的「每日常識」與「生活小技巧」彼此之間也不得互撞同一個科學原理。\n\n'
+    + '【已出過的每日常識清單】：\n' + avoidCommonText + '\n\n'
+    + '【已出過的生活小技巧清單】：\n' + avoidHackText;
+
   return '你是一位擅長把科學原理轉化成生活實戰的知識編輯，目標是補足讀者的生活常識與實用技巧。\n'
     + '嚴格禁止標題黨或未經證實的偏方，原理需符合科學事實。請使用繁體中文（台灣用語）。\n\n'
     + '今日任務：固定產出 **2 則** 卡片（每日常識 1 則 + 生活小技巧 1 則）+ 1 題生活複習單選題'
@@ -1821,14 +2382,14 @@ function buildLifePrompt_(wordLimit, recentTitles, quizTarget, reinforceTarget, 
     + '   - action：明確寫出「遇到這種狀況時，具體該怎麼做才正確」（2～3 個可直接執行的正確做法）。\n'
     + '   - question：給一句好記的「判斷原則／口訣」。\n\n'
     + '2. 【第 2 則：生活小技巧 × 原理】（tag 固定填「生活小技巧」）：\n'
-    + '   - 挑選一個日常極為實用的解決技巧（例如：書本打濕怎麼救平、衣服沾到油漬怎麼清、軟管剩餘物怎麼擠乾淨、保鮮盒去異味、玻璃罐打不開等，避開近期重複主題）。\n'
+    + '   - 挑選一個日常極為實用的解決技巧（例如：書本打濕怎麼救平、衣服沾到油漬怎麼清、軟管剩餘物怎麼擠乾淨、保鮮盒去異味、玻璃罐打不開等，避開下方歷史避重清單）。\n'
     + '   - core：說明這個技巧背後的科學／物理／化學原理。\n'
     + '   - example：寫出 1～2 個一般人容易做錯導致失敗的地雷。\n'
     + '   - action：寫出「具體該怎麼做」的 2～3 個清楚步驟。\n'
     + '   - question：給一句好記的「實作口訣」。\n\n'
     + qaSection + '\n'
     + quizSection + '\n\n'
-    + '最近已推播過的主題（請避開重複）：' + (recentTitles.join('、') || '無') + '\n\n'
+    + dedupSection + '\n\n'
     + '請嚴格依照以下 JSON 格式回傳（items 陣列共 2 筆）：\n'
     + '{\n'
     + '  "adjustment_note": "一句話說明今天的生活常識與小技巧安排",\n'
